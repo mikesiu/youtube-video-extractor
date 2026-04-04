@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     whisper_device: str = "cpu"        # "cpu" or "cuda"
     whisper_compute_type: str = "int8"  # int8 | float16 | float32
 
+    # Retrieval settings
+    retrieval_top_k: int = 10
+    # Set to true only if sentence-transformers is installed (not in requirements.txt)
+    enable_embedding_retrieval: bool = False
+    embedding_model_name: str = "all-MiniLM-L6-v2"
+
     model_config = {"env_file": ".env"}
 
 
