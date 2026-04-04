@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     default_asr_engine: str = "faster_whisper"
     default_llm_model: str = "qwen2.5-7b-instruct"
 
+    audio_cache_dir: str = "./audio_cache"
+
     model_config = {"env_file": ".env"}
 
 
