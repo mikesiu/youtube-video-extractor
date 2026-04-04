@@ -18,6 +18,13 @@ class Settings(BaseSettings):
 
     audio_cache_dir: str = "./audio_cache"
 
+    # faster-whisper settings
+    # Model sizes: tiny | base | small | medium | large-v2 | large-v3
+    # Larger models are more accurate but require more RAM and are slower.
+    whisper_model_size: str = "base"
+    whisper_device: str = "cpu"        # "cpu" or "cuda"
+    whisper_compute_type: str = "int8"  # int8 | float16 | float32
+
     model_config = {"env_file": ".env"}
 
 

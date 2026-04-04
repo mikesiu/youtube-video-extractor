@@ -93,6 +93,43 @@ cd backend
 python -m pytest app/tests/ -v
 ```
 
+## Testing ASR locally
+
+You can smoke-test the faster-whisper ASR service against any local WAV file
+without running the full server.
+
+**Create a test WAV file** (tone only — confirms model loads, no speech):
+
+```bash
+ffmpeg -f lavfi -i "sine=frequency=440:duration=5" -ar 16000 -ac 1 test.wav
+```
+
+**Run the smoke test:**
+
+```bash
+cd backend
+python scripts/smoke_test_asr.py test.wav --model base
+```
+
+**With a real speech file:**
+
+```bash
+python scripts/smoke_test_asr.py path/to/speech.wav --model base --lang en
+```
+
+**Options:**
+
+| Flag | Default | Description |
+|---|---|---|
+| `--model` | `base` | Whisper model size: `tiny`, `base`, `small`, `medium`, `large-v3` |
+| `--lang` | auto | BCP-47 language code; omit to auto-detect |
+| `--task` | `transcribe` | `transcribe` or `translate` (translate targets English) |
+| `--device` | `cpu` | `cpu` or `cuda` |
+| `--compute-type` | `int8` | `int8`, `float16`, or `float32` |
+
+The first run downloads the model weights from Hugging Face (~74 MB for `base`).
+Subsequent runs use the local cache.
+
 ## Environment variables
 
 See `.env.example` for all available settings. Key variables:
@@ -104,3 +141,6 @@ See `.env.example` for all available settings. Key variables:
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
 | `DEFAULT_ASR_ENGINE` | `faster_whisper` | Default ASR engine |
 | `DEFAULT_LLM_MODEL` | `qwen2.5-7b-instruct` | Default LLM model |
+| `WHISPER_MODEL_SIZE` | `base` | Whisper model size for ASR |
+| `WHISPER_DEVICE` | `cpu` | Device for faster-whisper (`cpu` or `cuda`) |
+| `WHISPER_COMPUTE_TYPE` | `int8` | CTranslate2 quantization type |
