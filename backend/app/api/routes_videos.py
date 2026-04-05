@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from ..dependencies import get_db
 from ..db import crud_jobs, crud_videos
 from ..db.schemas import ExtractionRequest, ExtractionResponse
+from ..services.jobs.task_dispatcher import dispatch_extraction_job
 from ..services.youtube.url_parser import InvalidYouTubeURLError, parse_youtube_url
 
 router = APIRouter()
@@ -38,6 +39,6 @@ def extract_video(
         preserve_original_transcript=request.preserve_original_transcript,
     )
 
-    # TODO Phase 7: dispatch background job
+    dispatch_extraction_job(job.id)
 
     return ExtractionResponse(job_id=job.id, status=job.status)

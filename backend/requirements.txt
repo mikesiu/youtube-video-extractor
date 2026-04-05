@@ -1,4 +1,6 @@
 annotated-doc==0.0.4
+redis>=5.0.0
+rq>=1.16.0
 yt-dlp>=2024.1.0
 faster-whisper>=1.0.0
 annotated-types==0.7.0

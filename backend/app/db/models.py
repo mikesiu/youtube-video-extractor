@@ -34,6 +34,8 @@ class Job(Base):
     id = Column(String, primary_key=True, default=_new_id)
     video_id = Column(String, ForeignKey("videos.id"), nullable=False)
     status = Column(String, nullable=False, default="pending")
+    stage = Column(String, nullable=True)            # current pipeline stage name
+    progress_pct = Column(Integer, nullable=True, default=0)  # 0–100
     transcript_source_mode = Column(String, nullable=False, default="auto")
     asr_engine = Column(String, nullable=True)
     llm_model = Column(String, nullable=True)
@@ -46,6 +48,7 @@ class Job(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     error_message = Column(Text, nullable=True)
+    warning_message = Column(Text, nullable=True)   # non-fatal warnings (e.g. translation skipped)
 
     video = relationship("Video", back_populates="jobs")
     result = relationship("Result", back_populates="job", uselist=False)

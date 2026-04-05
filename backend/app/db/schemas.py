@@ -37,8 +37,11 @@ class ExtractionResponse(BaseModel):
 class JobStatusResponse(BaseModel):
     job_id: str
     status: str
+    stage: Optional[str] = None
+    progress_pct: Optional[int] = None
     video_id: Optional[str] = None
     error_message: Optional[str] = None
+    warning_message: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

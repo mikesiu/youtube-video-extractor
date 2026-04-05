@@ -16,8 +16,11 @@ def get_job_status(job_id: str, db: Session = Depends(get_db)) -> JobStatusRespo
     return JobStatusResponse(
         job_id=job.id,
         status=job.status,
+        stage=job.stage,
+        progress_pct=job.progress_pct,
         video_id=job.video_id,
         error_message=job.error_message,
+        warning_message=job.warning_message,
         created_at=job.created_at,
         updated_at=job.updated_at,
     )

@@ -25,7 +25,12 @@ def get_job(db: Session, job_id: str) -> Job | None:
 
 
 def update_job_status(
-    db: Session, job_id: str, status: str, error_message: str | None = None
+    db: Session,
+    job_id: str,
+    status: str,
+    error_message: str | None = None,
+    stage: str | None = None,
+    progress_pct: int | None = None,
 ) -> Job | None:
     job = get_job(db, job_id)
     if job is None:
@@ -34,6 +39,22 @@ def update_job_status(
     job.updated_at = datetime.utcnow()
     if error_message is not None:
         job.error_message = error_message
+    if stage is not None:
+        job.stage = stage
+    if progress_pct is not None:
+        job.progress_pct = progress_pct
+    db.commit()
+    db.refresh(job)
+    return job
+
+
+def update_job_warning(db: Session, job_id: str, message: str) -> Job | None:
+    """Record a non-fatal warning on the job for UI display."""
+    job = get_job(db, job_id)
+    if job is None:
+        return None
+    job.warning_message = message
+    job.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(job)
     return job
