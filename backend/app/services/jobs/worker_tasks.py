@@ -31,6 +31,7 @@ from ...services.asr.registry import get_asr_provider
 from ...services.llm.classification_service import ClassificationService
 from ...services.llm.extraction_service import ExtractionService
 from ...services.llm.ollama_client import get_llm_provider
+from ...services.llm.section_builder import build_highlights, build_sections, generate_fallback_highlights
 from ...services.llm.types import ChunkClassification, ExtractionResult
 from ...services.retrieval.embedding_retriever import EmbeddingRetriever
 from ...services.retrieval.keyword_retriever import KeywordRetriever
@@ -137,22 +138,32 @@ def run_extraction_job(job_id: str) -> None:
         prompt_analysis = extraction_svc.analyze_prompt(job.user_prompt)
 
         # --- Stage 10: retrieving_chunks ----------------------------------
+        # Use retrieval_query (normalized prompt + BM25 keyword tail) for better recall.
         tracker.set_stage("retrieving_chunks")
-        retrieved = _retrieve_chunks(db, transcript.id, job.user_prompt, settings)
+        retrieval_query = prompt_analysis.retrieval_query or job.user_prompt
+        retrieved = _retrieve_chunks(db, transcript.id, retrieval_query, settings)
 
         # --- Stage 11: classifying_chunks ---------------------------------
         tracker.set_stage("classifying_chunks")
         classification_svc = ClassificationService(llm_provider)
         all_classifications = classification_svc.classify_chunks(
-            job.user_prompt, prompt_analysis.targets, retrieved
+            job.user_prompt,
+            prompt_analysis.targets,
+            retrieved,
+            normalized_prompt=prompt_analysis.normalized_prompt or None,
         )
         _persist_chunk_labels(db, job.id, all_classifications)
         relevant = classification_svc.filter_relevant_chunks(all_classifications)
 
         # --- Stage 12: generating_result ----------------------------------
+        # Use normalized_prompt internally; section_hints guide output structure.
+        # job.user_prompt is preserved separately for display in the result envelope.
         tracker.set_stage("generating_result")
         extraction_result = extraction_svc.extract(
-            job.user_prompt, prompt_analysis.targets, relevant
+            prompt_analysis.normalized_prompt or job.user_prompt,
+            prompt_analysis.targets,
+            relevant,
+            section_hints=prompt_analysis.section_hints,
         )
 
         # --- Stage 13: persisting_result ----------------------------------
@@ -441,9 +452,26 @@ def _persist_final_result(
 ) -> None:
     """Persist highlights, sections, and the full result envelope.
 
-    Deletes any pre-existing result row for this job so that a retried job
-    always produces a fresh result.
+    Applies fallback highlight generation if the LLM returned no highlights
+    but sections contain usable points.  Deletes any pre-existing result row
+    for this job so that a retried job always produces a fresh result.
     """
+    highlights = list(extraction_result.highlights)
+    sections = list(extraction_result.sections)
+
+    if not highlights and sections:
+        # Build typed sections to access points, then derive fallback highlights.
+        typed_sections = build_sections(sections)
+        fallback = generate_fallback_highlights(typed_sections)
+        if fallback:
+            # Store as plain dicts to match the existing raw-list convention.
+            highlights = [h.model_dump() for h in fallback]
+            logger.info(
+                "job=%s  applied %d fallback highlight(s) from section points",
+                job.id,
+                len(highlights),
+            )
+
     result_envelope = {
         "job_id": job.id,
         "video": {
@@ -452,13 +480,14 @@ def _persist_final_result(
             "channel": video.channel_name,
         },
         "request": {
+            # Always display the original user prompt, never the normalized version.
             "prompt": job.user_prompt,
             "asr_engine": job.asr_engine,
             "llm_model": job.llm_model,
             "translation_target": job.translation_target,
         },
-        "highlights": extraction_result.highlights,
-        "sections": extraction_result.sections,
+        "highlights": highlights,
+        "sections": sections,
     }
 
     existing = get_result_by_job_id(db, job.id)
@@ -469,7 +498,7 @@ def _persist_final_result(
     create_result(
         db,
         job_id=job.id,
-        highlights_json=json.dumps(extraction_result.highlights),
-        sections_json=json.dumps(extraction_result.sections),
+        highlights_json=json.dumps(highlights),
+        sections_json=json.dumps(sections),
         result_json=json.dumps(result_envelope),
     )

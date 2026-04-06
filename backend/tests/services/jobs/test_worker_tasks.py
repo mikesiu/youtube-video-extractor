@@ -295,3 +295,43 @@ class TestMetadataFailure:
         assert job.status == "failed"
         assert "yt-dlp network error" in job.error_message
         assert job.progress_pct < 100
+
+
+class TestOriginalPromptPreservedInResult:
+    """The result envelope must always store job.user_prompt, not the
+    normalized/expanded internal query used for retrieval and classification."""
+
+    def test_original_prompt_in_result_envelope(self, db_session_factory):
+        _seed_job(db_session_factory, "job-7", "youtube_captions")
+
+        with (
+            patch(f"{_MODULE}.SessionLocal", db_session_factory),
+            patch(f"{_MODULE}.fetch_metadata", return_value=_make_metadata()),
+            patch(f"{_MODULE}.fetch_captions", return_value=_make_captions()),
+            patch(f"{_MODULE}.get_llm_provider", return_value=_make_mock_llm_provider()),
+        ):
+            run_extraction_job("job-7")
+
+        import json as _json
+        result = _assert_result(db_session_factory, "job-7")
+        assert result is not None
+        envelope = _json.loads(result.result_json)
+        # The display prompt must be the original user_prompt, not the expanded version.
+        assert envelope["request"]["prompt"] == "Extract practical advice"
+
+    def test_normalized_prompt_not_leaked_to_result(self, db_session_factory):
+        _seed_job(db_session_factory, "job-8", "youtube_captions")
+
+        with (
+            patch(f"{_MODULE}.SessionLocal", db_session_factory),
+            patch(f"{_MODULE}.fetch_metadata", return_value=_make_metadata()),
+            patch(f"{_MODULE}.fetch_captions", return_value=_make_captions()),
+            patch(f"{_MODULE}.get_llm_provider", return_value=_make_mock_llm_provider()),
+        ):
+            run_extraction_job("job-8")
+
+        import json as _json
+        result = _assert_result(db_session_factory, "job-8")
+        envelope = _json.loads(result.result_json)
+        # Normalized prompt contains " — Specifically:" — must never appear in the envelope.
+        assert " — Specifically:" not in envelope["request"]["prompt"]

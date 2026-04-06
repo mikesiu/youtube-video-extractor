@@ -7,10 +7,15 @@ Coverage:
 - prompt_templates: message roles and schema hints for all three builders
 - classification_service: valid response, bad JSON fallback, missing keys fallback,
   unknown label fallback, filter_relevant_chunks isolation
-- extraction_service: analyze_prompt — valid, parse failure, missing keys, empty targets
+- intent_rules: detect_intents — comparison, mixed, recommendation, how-to, general fallback;
+  build_normalized_prompt, build_retrieval_query
+- extraction_service: analyze_prompt — valid, parse failure, missing keys, empty targets;
+  intent integration — intent_type, secondary_intents, retrieval_query, section_hints populated
 - extraction_service: extract — correct chunks passed, irrelevant excluded,
-  empty chunks returns empty result, parse failure preserves raw output
-- section_builder: valid highlights/sections, dropped counts logged, missing fields
+  empty chunks returns empty result, parse failure preserves raw output,
+  section_hints passed through to prompt template
+- section_builder: valid highlights/sections, dropped counts logged, missing fields;
+  generate_fallback_highlights — sections with points, empty sections
 - answer_renderer: chunk_ids survive, timestamps survive through rendering
 """
 
@@ -24,20 +29,29 @@ from app.services.llm.answer_renderer import render_result
 from app.services.llm.base import LLMMessage, LLMProviderError, LLMResponse
 from app.services.llm.classification_service import ClassificationService
 from app.services.llm.extraction_service import ExtractionService
+from app.services.llm.intent_rules import (
+    build_normalized_prompt,
+    build_retrieval_query,
+    detect_intents,
+)
 from app.services.llm.ollama_client import OllamaClient, get_llm_provider
 from app.services.llm.prompt_templates import (
     build_chunk_classification_messages,
     build_extraction_messages,
     build_prompt_analysis_messages,
 )
-from app.services.llm.section_builder import build_highlights, build_sections
+from app.services.llm.section_builder import (
+    build_highlights,
+    build_sections,
+    generate_fallback_highlights,
+)
 from app.services.llm.types import (
     ChunkClassification,
     ExtractionResult,
     PromptAnalysis,
 )
 from app.services.retrieval.types import RetrievalResult
-from app.db.schemas import RequestMeta, VideoMeta
+from app.db.schemas import HighlightItem, RequestMeta, SectionItem, SectionPoint, SupportingSnippet, VideoMeta
 
 
 # ---------------------------------------------------------------------------
@@ -498,15 +512,18 @@ class TestAnalyzePrompt:
         assert result.exclusions == ["sponsor reads"]
         assert result.intent_summary == "Find specific chord advice"
 
-    def test_parse_failure_returns_fallback_with_raw_prompt(self) -> None:
+    def test_parse_failure_returns_fallback_with_normalized_prompt(self) -> None:
         provider = _make_provider("bad json", parsed=None)
         service = ExtractionService(provider)
 
         result = service.analyze_prompt("my original prompt")
 
-        assert result.targets == ["my original prompt"]
+        # Fallback uses the normalized_prompt (expanded), not the raw prompt.
+        assert len(result.targets) == 1
+        assert result.targets[0].startswith("my original prompt")
         assert result.exclusions == []
         assert result.intent_summary == "my original prompt"
+        assert result.normalized_prompt != ""
 
     def test_missing_keys_returns_fallback(
         self, caplog: pytest.LogCaptureFixture
@@ -518,17 +535,21 @@ class TestAnalyzePrompt:
         with caplog.at_level(logging.WARNING):
             result = service.analyze_prompt("my prompt")
 
-        assert result.targets == ["my prompt"]
+        # Fallback uses normalized_prompt as single target.
+        assert len(result.targets) == 1
+        assert result.targets[0].startswith("my prompt")
         assert "missing keys" in caplog.text
 
-    def test_empty_targets_list_falls_back_to_raw_prompt(self) -> None:
+    def test_empty_targets_list_falls_back_to_normalized_prompt(self) -> None:
         parsed = {"targets": [], "exclusions": [], "intent_summary": "summary"}
         provider = _make_provider(json.dumps(parsed), parsed)
         service = ExtractionService(provider)
 
         result = service.analyze_prompt("my prompt")
 
-        assert result.targets == ["my prompt"]
+        # An empty LLM targets list triggers the normalized_prompt fallback.
+        assert len(result.targets) == 1
+        assert result.targets[0].startswith("my prompt")
 
 
 # ---------------------------------------------------------------------------
@@ -881,3 +902,291 @@ class TestRenderResult:
         )
         assert result.highlights == []
         assert result.sections == []
+
+
+# ---------------------------------------------------------------------------
+# intent_rules.py — detect_intents, build_normalized_prompt, build_retrieval_query
+# ---------------------------------------------------------------------------
+
+
+class TestIntentRules:
+    def test_comparison_prompt_detected(self) -> None:
+        result = detect_intents("compare ai coding in open world gaming")
+        assert result.primary_intent == "comparison"
+
+    def test_mixed_comparison_recommendation_detected(self) -> None:
+        result = detect_intents(
+            "compare the tools and recommend the best one for game dev"
+        )
+        assert result.primary_intent == "comparison"
+        assert "recommendation" in result.secondary_intents
+
+    def test_recommendation_prompt_detected(self) -> None:
+        result = detect_intents("best ai coding tool for beginners")
+        assert result.primary_intent == "recommendation"
+
+    def test_how_to_setup_prompt_detected(self) -> None:
+        result = detect_intents("how to install openclaude")
+        assert result.primary_intent == "how_to"
+
+    def test_general_fallback_for_vague_prompt(self) -> None:
+        result = detect_intents("tell me about this video")
+        assert result.primary_intent == "general"
+
+    def test_empty_prompt_returns_general(self) -> None:
+        result = detect_intents("")
+        assert result.primary_intent == "general"
+
+    def test_normalized_prompt_expands_comparison_query(self) -> None:
+        _, normalized = build_normalized_prompt("compare ai coding in open world gaming")
+        assert normalized.startswith("compare ai coding in open world gaming")
+        # Should contain expansion questions from the comparison rule
+        assert "similarities" in normalized or "differences" in normalized
+
+    def test_normalized_prompt_expands_how_to_query(self) -> None:
+        _, normalized = build_normalized_prompt("how to install openclaude")
+        assert normalized.startswith("how to install openclaude")
+        assert "steps" in normalized or "prerequisites" in normalized
+
+    def test_retrieval_query_adds_intent_keywords(self) -> None:
+        query = build_retrieval_query("compare ai coding in open world gaming")
+        # Retrieval query should differ from normalized_prompt (has keyword tail)
+        _, normalized = build_normalized_prompt("compare ai coding in open world gaming")
+        assert query != normalized
+        # Comparison rule keywords appear in retrieval query
+        assert any(
+            kw in query
+            for kw in ("versus", "strengths", "weaknesses", "trade-offs", "better")
+        )
+
+    def test_retrieval_query_differs_from_normalized_prompt(self) -> None:
+        query = build_retrieval_query("best ai coding tool for beginners")
+        _, normalized = build_normalized_prompt("best ai coding tool for beginners")
+        assert len(query) > len(normalized)
+
+    def test_secondary_intents_are_secondary_only(self) -> None:
+        # Primary should not also appear in secondary_intents
+        result = detect_intents(
+            "compare the tools and recommend the best one for game dev"
+        )
+        assert result.primary_intent not in result.secondary_intents
+
+    def test_pros_cons_prompt_detected(self) -> None:
+        result = detect_intents("what are the pros and cons of using cursor")
+        assert result.primary_intent == "pros_cons"
+
+    def test_mistakes_prompt_detected(self) -> None:
+        result = detect_intents("common mistakes to avoid when using AI for coding")
+        assert result.primary_intent == "mistakes"
+
+
+# ---------------------------------------------------------------------------
+# extraction_service.py — analyze_prompt intent integration
+# ---------------------------------------------------------------------------
+
+
+class TestPromptAnalysisIntentIntegration:
+    def _parsed_ok(self, targets: list[str] | None = None) -> dict:
+        return {
+            "targets": targets or ["item A", "item B", "trade-offs"],
+            "exclusions": [],
+            "intent_summary": "compare items",
+        }
+
+    def test_comparison_intent_populated(self) -> None:
+        provider = _make_provider(
+            json.dumps(self._parsed_ok()), self._parsed_ok()
+        )
+        result = ExtractionService(provider).analyze_prompt(
+            "compare ai coding in open world gaming"
+        )
+        assert result.intent_type == "comparison"
+
+    def test_mixed_intent_secondary_intents_populated(self) -> None:
+        provider = _make_provider(
+            json.dumps(self._parsed_ok()), self._parsed_ok()
+        )
+        result = ExtractionService(provider).analyze_prompt(
+            "compare the tools and recommend the best one for game dev"
+        )
+        assert result.intent_type == "comparison"
+        assert "recommendation" in result.secondary_intents
+
+    def test_recommendation_intent_populated(self) -> None:
+        provider = _make_provider(
+            json.dumps(self._parsed_ok()), self._parsed_ok()
+        )
+        result = ExtractionService(provider).analyze_prompt(
+            "best ai coding tool for beginners"
+        )
+        assert result.intent_type == "recommendation"
+
+    def test_how_to_intent_populated(self) -> None:
+        provider = _make_provider(
+            json.dumps(self._parsed_ok()), self._parsed_ok()
+        )
+        result = ExtractionService(provider).analyze_prompt("how to install openclaude")
+        assert result.intent_type == "how_to"
+
+    def test_normalized_prompt_populated_and_differs_from_original(self) -> None:
+        provider = _make_provider(
+            json.dumps(self._parsed_ok()), self._parsed_ok()
+        )
+        result = ExtractionService(provider).analyze_prompt(
+            "compare ai coding in open world gaming"
+        )
+        assert result.normalized_prompt != ""
+        assert result.normalized_prompt.startswith("compare ai coding in open world gaming")
+        assert len(result.normalized_prompt) > len("compare ai coding in open world gaming")
+
+    def test_retrieval_query_populated_and_longer_than_normalized_prompt(self) -> None:
+        provider = _make_provider(
+            json.dumps(self._parsed_ok()), self._parsed_ok()
+        )
+        result = ExtractionService(provider).analyze_prompt(
+            "compare ai coding in open world gaming"
+        )
+        assert result.retrieval_query != ""
+        assert len(result.retrieval_query) > len(result.normalized_prompt)
+
+    def test_section_hints_populated_for_comparison(self) -> None:
+        provider = _make_provider(
+            json.dumps(self._parsed_ok()), self._parsed_ok()
+        )
+        result = ExtractionService(provider).analyze_prompt(
+            "compare ai coding in open world gaming"
+        )
+        assert len(result.section_hints) > 0
+        # Comparison rule has "Comparison overview", "Strengths", etc.
+        hint_text = " ".join(result.section_hints).lower()
+        assert any(word in hint_text for word in ("comparison", "strengths", "trade"))
+
+    def test_fallback_on_parse_failure_populates_all_fields(self) -> None:
+        provider = _make_provider("bad json", parsed=None)
+        result = ExtractionService(provider).analyze_prompt(
+            "compare ai coding in open world gaming"
+        )
+        assert result.intent_type == "comparison"
+        assert result.normalized_prompt != ""
+        assert result.retrieval_query != ""
+        assert len(result.section_hints) > 0
+        assert result.targets[0].startswith("compare ai coding in open world gaming")
+
+    def test_original_prompt_not_stored_in_prompt_analysis(self) -> None:
+        # PromptAnalysis intentionally does not carry the original prompt —
+        # callers must preserve job.user_prompt separately.
+        pa = PromptAnalysis(
+            targets=["x"],
+            exclusions=[],
+            intent_summary="summary",
+        )
+        assert not hasattr(pa, "user_prompt")
+        assert not hasattr(pa, "original_prompt")
+
+
+# ---------------------------------------------------------------------------
+# extraction_service.py — extract with section_hints
+# ---------------------------------------------------------------------------
+
+
+class TestExtractWithSectionHints:
+    def test_section_hints_appear_in_extraction_system_message(self) -> None:
+        provider = _make_provider("{}", parsed={"highlights": [], "sections": []})
+        service = ExtractionService(provider)
+        hints = ("Comparison overview", "Trade-offs", "Best fit by use case")
+
+        service.extract(
+            "compare ai coding",
+            ["item A vs item B"],
+            [_make_classification()],
+            section_hints=hints,
+        )
+
+        system_content = provider.chat.call_args[0][0][0].content
+        assert "Comparison overview" in system_content
+        assert "Trade-offs" in system_content
+
+    def test_no_section_hints_produces_no_hints_block(self) -> None:
+        provider = _make_provider("{}", parsed={"highlights": [], "sections": []})
+        service = ExtractionService(provider)
+
+        service.extract("prompt", ["target"], [_make_classification()])
+
+        system_content = provider.chat.call_args[0][0][0].content
+        assert "Suggested section structure" not in system_content
+
+    def test_section_hints_block_is_advisory_not_mandatory(self) -> None:
+        """The advisory language must be present so the LLM knows it can deviate."""
+        provider = _make_provider("{}", parsed={"highlights": [], "sections": []})
+        service = ExtractionService(provider)
+
+        service.extract(
+            "prompt",
+            ["target"],
+            [_make_classification()],
+            section_hints=("Overview",),
+        )
+
+        system_content = provider.chat.call_args[0][0][0].content
+        assert "omit" in system_content or "only if supported" in system_content
+
+
+# ---------------------------------------------------------------------------
+# section_builder.py — generate_fallback_highlights
+# ---------------------------------------------------------------------------
+
+
+class TestGenerateFallbackHighlights:
+    def _section(
+        self, title: str, points: list[tuple[str, str]]
+    ) -> SectionItem:
+        return SectionItem(
+            title=title,
+            points=[SectionPoint(timestamp=ts, detail=detail) for ts, detail in points],
+            supporting_script=[],
+        )
+
+    def test_produces_one_highlight_per_section_up_to_three(self) -> None:
+        sections = [
+            self._section("Strengths", [("00:01:00", "It is fast and reliable.")]),
+            self._section("Weaknesses", [("00:02:00", "It lacks offline support.")]),
+            self._section("Verdict", [("00:03:00", "Overall a solid choice for most teams.")]),
+            self._section("Extra", [("00:04:00", "Some extra note.")]),
+        ]
+        result = generate_fallback_highlights(sections)
+        assert len(result) == 3
+
+    def test_highlight_title_matches_section_title(self) -> None:
+        sections = [self._section("Strengths", [("00:01:00", "Very fast inference.")])]
+        result = generate_fallback_highlights(sections)
+        assert result[0].title == "Strengths"
+
+    def test_richest_point_selected_per_section(self) -> None:
+        sections = [
+            self._section(
+                "Trade-offs",
+                [
+                    ("00:01:00", "Short."),
+                    ("00:02:00", "This is a much longer and more detailed point about the trade-off."),
+                ],
+            )
+        ]
+        result = generate_fallback_highlights(sections)
+        assert "longer" in result[0].summary
+
+    def test_sections_without_points_are_skipped(self) -> None:
+        sections = [
+            self._section("Empty section", []),
+            self._section("Has points", [("00:01:00", "A real point.")]),
+        ]
+        result = generate_fallback_highlights(sections)
+        assert len(result) == 1
+        assert result[0].title == "Has points"
+
+    def test_empty_sections_returns_empty_list(self) -> None:
+        assert generate_fallback_highlights([]) == []
+
+    def test_chunk_ids_are_empty_list(self) -> None:
+        sections = [self._section("S", [("00:00:00", "detail")])]
+        result = generate_fallback_highlights(sections)
+        assert result[0].chunk_ids == []

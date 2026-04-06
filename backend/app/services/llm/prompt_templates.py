@@ -1,7 +1,10 @@
 """Prompt template builders for the LLM layer.
 
-All functions are pure — no network calls, no imports from other llm modules.
-Each returns a list[LLMMessage] ready to pass directly to LLMProvider.chat().
+All functions are pure — no network calls.  Each returns a list[LLMMessage]
+ready to pass directly to LLMProvider.chat().
+
+intent_rules is imported for its static rule data (expansion questions, section
+hints).  It makes no network calls and has no circular dependencies.
 
 Three templates:
   1. build_prompt_analysis_messages   — extract structured targets from a user prompt
@@ -10,9 +13,13 @@ Three templates:
 """
 
 from .base import LLMMessage
+from .intent_rules import get_intent_rule
 
 
-def build_prompt_analysis_messages(user_prompt: str) -> list[LLMMessage]:
+def build_prompt_analysis_messages(
+    user_prompt: str,
+    intent_type: str = "general",
+) -> list[LLMMessage]:
     """Build messages to extract structured extraction targets from the user's prompt.
 
     Required output schema:
@@ -23,18 +30,30 @@ def build_prompt_analysis_messages(user_prompt: str) -> list[LLMMessage]:
         }
 
     Args:
-        user_prompt: The raw question or instruction the user submitted.
+        user_prompt: The (possibly normalized/expanded) prompt to analyze.
+        intent_type: Detected intent category from intent_rules.detect_intents().
+            Used to select intent-specific expansion question guidance.
 
     Returns:
         [system message, user message]
     """
+    rule = get_intent_rule(intent_type)
+    # Format each expansion question as a bullet point for the system message.
+    intent_hint_lines = "\n".join(f"  - {q}" for q in rule.expansion_questions)
+    intent_hint = (
+        f"The detected intent is '{intent_type}'. "
+        f"Generate targets that address these specific questions:\n{intent_hint_lines}"
+    )
+
     system = (
         "You are an extraction target analyzer. Given a user's question or instruction "
         "about a video, identify the specific extraction targets: concrete claims, advice, "
         "steps, facts, or examples that would directly satisfy the request.\n\n"
+        f"Intent guidance:\n{intent_hint}\n\n"
         "Rules:\n"
         "- Each target must be specific enough that a transcript chunk either contains it "
         "or does not — do not produce vague topic labels.\n"
+        "- Produce at least 3 targets and no more than 8.\n"
         "- Exclusions are types of content to skip (e.g. sponsorships, channel intros, "
         "off-topic tangents).\n"
         "- intent_summary is a single sentence describing what the user wants.\n\n"
@@ -78,7 +97,7 @@ def build_chunk_classification_messages(
         }
 
     Args:
-        user_prompt: The user's original request.
+        user_prompt: The normalized prompt (from PromptAnalysis.normalized_prompt).
         targets: Specific extraction targets from prompt analysis.
         chunk_text: The transcript text of this chunk.
         chunk_id: Logical chunk identifier (e.g. "chunk_00003").
@@ -133,6 +152,7 @@ def build_extraction_messages(
     user_prompt: str,
     targets: list[str],
     classified_chunks: list[dict],
+    section_hints: tuple[str, ...] = (),
 ) -> list[LLMMessage]:
     """Build messages to generate highlights and sections from relevant chunks.
 
@@ -168,9 +188,11 @@ def build_extraction_messages(
         }
 
     Args:
-        user_prompt: The user's original request.
+        user_prompt: The normalized prompt for LLM context.
         targets: Specific extraction targets from prompt analysis.
         classified_chunks: List of relevant chunks to extract from.
+        section_hints: Suggested section titles from the intent rule.  Injected
+            as advisory guidance — the LLM may deviate if the content warrants it.
 
     Returns:
         [system message, user message]
@@ -184,6 +206,14 @@ def build_extraction_messages(
         )
     chunks_str = "\n\n".join(chunk_parts)
 
+    section_hints_block = ""
+    if section_hints:
+        hints_list = "\n".join(f"  - {h}" for h in section_hints)
+        section_hints_block = (
+            f"\nSuggested section structure (use only if supported by the chunks; "
+            f"omit or rename sections with no evidence):\n{hints_list}\n"
+        )
+
     system = (
         "You are a precision video content extractor. Extract specific evidence from the "
         "provided transcript chunks that directly answers the user's request.\n\n"
@@ -194,7 +224,8 @@ def build_extraction_messages(
         "- Every highlight and section point must reference a specific chunk_id and timestamp\n"
         "- supporting_script text should preserve the speaker's phrasing as closely as possible\n"
         "- If the chunks do not contain enough evidence for a target, omit that target rather "
-        "than fabricating content\n\n"
+        "than fabricating content\n"
+        f"{section_hints_block}\n"
         "You must output ONLY valid JSON with this exact structure:\n"
         '{\n'
         '  "highlights": [\n'

@@ -47,6 +47,7 @@ class ClassificationService:
         user_prompt: str,
         targets: list[str],
         chunks: list[RetrievalResult],
+        normalized_prompt: str | None = None,
     ) -> list[ChunkClassification]:
         """Classify every chunk and return the full result list.
 
@@ -55,16 +56,20 @@ class ClassificationService:
         returned list to filter_relevant_chunks().
 
         Args:
-            user_prompt: The user's original request.
+            user_prompt: The user's original request (used as fallback only).
             targets: Extraction targets from PromptAnalysis.targets.
             chunks: Retrieval results to classify.
+            normalized_prompt: Expanded prompt from PromptAnalysis.normalized_prompt.
+                Used instead of user_prompt when classifying chunks so the LLM
+                sees the richer query.  Falls back to user_prompt if not provided.
 
         Returns:
             One ChunkClassification per input chunk, in the same order.
         """
+        effective_prompt = normalized_prompt or user_prompt
         results: list[ChunkClassification] = []
         for chunk in chunks:
-            results.append(self._classify_one(user_prompt, targets, chunk))
+            results.append(self._classify_one(effective_prompt, targets, chunk))
         return results
 
     def filter_relevant_chunks(

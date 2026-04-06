@@ -125,6 +125,53 @@ def build_sections(raw: list[dict]) -> list[SectionItem]:
     return valid
 
 
+def generate_fallback_highlights(sections: list[SectionItem]) -> list[HighlightItem]:
+    """Generate 1–3 highlights from section points when LLM produced none.
+
+    Selects the richest point (longest detail text, as a proxy for specificity)
+    from each of the top 3 sections that have at least one point.  No new
+    content is invented — all output is drawn directly from validated section
+    data.
+
+    Args:
+        sections: Validated sections from build_sections().
+
+    Returns:
+        Up to 3 HighlightItem objects derived from existing section content,
+        or an empty list if no sections have points.
+    """
+    highlights: list[HighlightItem] = []
+
+    for section in sections:
+        if not section.points:
+            continue
+
+        # Prefer the point with the most detail text (longer = more specific)
+        best_point = max(section.points, key=lambda p: len(p.detail))
+
+        highlights.append(
+            HighlightItem(
+                title=section.title,
+                timestamp=best_point.timestamp,
+                summary=best_point.detail,
+                chunk_ids=[],  # section points do not carry chunk_id at this stage
+            )
+        )
+
+        if len(highlights) >= 3:
+            break
+
+    if highlights:
+        logger.info(
+            "section_builder: generated %d fallback highlight(s) from section points",
+            len(highlights),
+        )
+    else:
+        logger.info("section_builder: no section points available for fallback highlights")
+
+    return highlights
+
+
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------

@@ -33,6 +33,16 @@ class PromptAnalysis:
     targets: list[str]         # specific things to look for in the transcript
     exclusions: list[str]      # things to skip (sponsorships, intros, etc.)
     intent_summary: str        # one-sentence description of what the user wants
+    intent_type: str = "general"
+    # Secondary intents detected alongside the primary (e.g. comparison + recommendation).
+    # At most 2, from detect_intents().secondary_intents.
+    secondary_intents: tuple[str, ...] = field(default_factory=tuple)
+    # normalized_prompt: original prompt + intent expansion questions (never shown to user)
+    normalized_prompt: str = ""
+    # retrieval_query: normalized_prompt + keywords_for_retrieval tail for better BM25 recall
+    retrieval_query: str = ""
+    # section_hints: suggested section titles from the primary (and secondary) intent rules
+    section_hints: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass
