@@ -692,7 +692,7 @@ class TestBuildHighlights:
     ) -> None:
         raw = [
             {"title": "Good", "timestamp": "00:01:00", "summary": "ok", "chunk_ids": []},
-            {"title": "Missing summary and chunk_ids"},  # invalid
+            {"title": "Missing timestamp and summary"},  # invalid — missing required fields
         ]
         with caplog.at_level(logging.WARNING):
             result = build_highlights(raw)
@@ -724,6 +724,14 @@ class TestBuildHighlights:
         }]
         result = build_highlights(raw)
         assert result[0].chunk_ids == ["chunk_00001", "chunk_00002"]
+
+    def test_highlight_without_chunk_ids_is_kept(self) -> None:
+        # chunk_ids is optional: a 7B model often omits it.  The highlight
+        # must be kept with chunk_ids defaulting to [].
+        raw = [{"title": "No IDs", "timestamp": "00:01:00", "summary": "Still valid"}]
+        result = build_highlights(raw)
+        assert len(result) == 1
+        assert result[0].chunk_ids == []
 
 
 class TestBuildSections:
@@ -1146,7 +1154,8 @@ class TestGenerateFallbackHighlights:
             supporting_script=[],
         )
 
-    def test_produces_one_highlight_per_section_up_to_three(self) -> None:
+    def test_produces_highlights_up_to_five(self) -> None:
+        # 4 sections × 1 point each → 4 highlights (below the cap of 5)
         sections = [
             self._section("Strengths", [("00:01:00", "It is fast and reliable.")]),
             self._section("Weaknesses", [("00:02:00", "It lacks offline support.")]),
@@ -1154,7 +1163,16 @@ class TestGenerateFallbackHighlights:
             self._section("Extra", [("00:04:00", "Some extra note.")]),
         ]
         result = generate_fallback_highlights(sections)
-        assert len(result) == 3
+        assert len(result) == 4
+
+    def test_caps_at_five_highlights(self) -> None:
+        # 6 sections × 1 point each → capped at 5
+        sections = [
+            self._section(f"Section {i}", [(f"00:0{i}:00", f"Detail for section {i}.")])
+            for i in range(6)
+        ]
+        result = generate_fallback_highlights(sections)
+        assert len(result) == 5
 
     def test_highlight_title_matches_section_title(self) -> None:
         sections = [self._section("Strengths", [("00:01:00", "Very fast inference.")])]

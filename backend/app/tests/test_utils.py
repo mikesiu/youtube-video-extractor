@@ -6,7 +6,9 @@ from app.utils.timecode import seconds_to_timecode, timecode_to_seconds
 from app.utils.text import (
     char_count,
     clean_text,
+    derive_title_from_text,
     ends_with_sentence_boundary,
+    extract_opening_sentences,
     join_texts,
 )
 
@@ -179,3 +181,68 @@ def test_join_texts_custom_separator() -> None:
 
 def test_join_texts_empty_list() -> None:
     assert join_texts([]) == ""
+
+
+# ---------------------------------------------------------------------------
+# extract_opening_sentences
+# ---------------------------------------------------------------------------
+
+
+def test_extract_opening_sentences_short_text_unchanged() -> None:
+    text = "This is short."
+    assert extract_opening_sentences(text, max_chars=200) == text
+
+
+def test_extract_opening_sentences_stops_at_sentence_boundary() -> None:
+    text = "First sentence. Second sentence. Third sentence that is very long and goes on."
+    result = extract_opening_sentences(text, max_chars=40)
+    # "First sentence. Second sentence." is 32 chars — fits; adding "Third..." would exceed 40
+    assert result == "First sentence. Second sentence."
+
+
+def test_extract_opening_sentences_truncates_at_word_boundary_with_ellipsis() -> None:
+    # No sentence boundary within max_chars
+    text = "This is a very long run-on sentence without any full stop termination whatsoever here"
+    result = extract_opening_sentences(text, max_chars=30)
+    assert result.endswith("\u2026")
+    assert len(result) <= 31  # max_chars + ellipsis char
+
+
+def test_extract_opening_sentences_empty_returns_empty() -> None:
+    assert extract_opening_sentences("", max_chars=200) == ""
+
+
+def test_extract_opening_sentences_fits_within_max_chars_exactly() -> None:
+    text = "Exactly twenty chars."  # 21 chars; max_chars=25 → returned as-is
+    result = extract_opening_sentences(text, max_chars=25)
+    assert result == text
+    assert "\u2026" not in result
+
+
+# ---------------------------------------------------------------------------
+# derive_title_from_text
+# ---------------------------------------------------------------------------
+
+
+def test_derive_title_from_text_returns_first_sentence_when_short() -> None:
+    text = "We start by installing the dependencies. Then we configure the environment."
+    result = derive_title_from_text(text, max_chars=55)
+    assert result == "We start by installing the dependencies"
+
+
+def test_derive_title_from_text_strips_trailing_punctuation() -> None:
+    text = "This is the opening line."
+    result = derive_title_from_text(text, max_chars=55)
+    assert not result.endswith(".")
+    assert result == "This is the opening line"
+
+
+def test_derive_title_from_text_truncates_long_first_sentence() -> None:
+    text = "This is a very long opening sentence that exceeds the maximum character limit we have set."
+    result = derive_title_from_text(text, max_chars=40)
+    assert result.endswith("\u2026")
+    assert len(result) <= 41
+
+
+def test_derive_title_from_text_empty_returns_empty() -> None:
+    assert derive_title_from_text("", max_chars=55) == ""

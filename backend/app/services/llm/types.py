@@ -43,6 +43,8 @@ class PromptAnalysis:
     retrieval_query: str = ""
     # section_hints: suggested section titles from the primary (and secondary) intent rules
     section_hints: tuple[str, ...] = field(default_factory=tuple)
+    # highlight_hints: suggested highlight angles from the primary (and secondary) intent rules
+    highlight_hints: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass

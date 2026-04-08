@@ -27,7 +27,9 @@ class Settings(BaseSettings):
     whisper_compute_type: str = "int8"  # int8 | float16 | float32
 
     # Retrieval settings
+    # highlights_first mode uses retrieval_top_k; full_detail uses retrieval_top_k_full_detail.
     retrieval_top_k: int = 10
+    retrieval_top_k_full_detail: int = 25
     # Set to true only if sentence-transformers is installed (not in requirements.txt)
     enable_embedding_retrieval: bool = False
     embedding_model_name: str = "all-MiniLM-L6-v2"

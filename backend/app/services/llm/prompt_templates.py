@@ -45,6 +45,14 @@ def build_prompt_analysis_messages(
         f"Generate targets that address these specific questions:\n{intent_hint_lines}"
     )
 
+    # broad_overview requests broad coverage, so allow more targets to ensure
+    # enough classification anchors for a comprehensive result.
+    targets_count_guidance = (
+        "Produce at least 5 targets and no more than 12."
+        if intent_type == "broad_overview"
+        else "Produce at least 3 targets and no more than 8."
+    )
+
     system = (
         "You are an extraction target analyzer. Given a user's question or instruction "
         "about a video, identify the specific extraction targets: concrete claims, advice, "
@@ -53,7 +61,7 @@ def build_prompt_analysis_messages(
         "Rules:\n"
         "- Each target must be specific enough that a transcript chunk either contains it "
         "or does not — do not produce vague topic labels.\n"
-        "- Produce at least 3 targets and no more than 8.\n"
+        f"- {targets_count_guidance}\n"
         "- Exclusions are types of content to skip (e.g. sponsorships, channel intros, "
         "off-topic tangents).\n"
         "- intent_summary is a single sentence describing what the user wants.\n\n"
@@ -84,6 +92,7 @@ def build_chunk_classification_messages(
     chunk_id: str,
     timestamp_start: str,
     timestamp_end: str,
+    output_mode: str = "highlights_first",
 ) -> list[LLMMessage]:
     """Build messages to classify a single transcript chunk.
 
@@ -103,11 +112,33 @@ def build_chunk_classification_messages(
         chunk_id: Logical chunk identifier (e.g. "chunk_00003").
         timestamp_start: Formatted start time (e.g. "00:02:31").
         timestamp_end: Formatted end time (e.g. "00:03:10").
+        output_mode: "full_detail" uses inclusive classification to pass more chunks
+            to extraction; "highlights_first" uses strict relevance filtering.
 
     Returns:
         [system message, user message]
     """
     targets_str = "\n".join(f"- {t}" for t in targets) if targets else "- (none specified)"
+
+    if output_mode == "full_detail":
+        relevance_guidance = (
+            "Classification guidance (full_detail mode — err toward inclusion):\n"
+            "- Label as 'directly_relevant' if the chunk contains any substantive content "
+            "that addresses one or more targets.\n"
+            "- Label as 'partially_relevant' if the chunk touches any relevant subject matter, "
+            "even loosely or briefly.\n"
+            "- Reserve 'filler', 'sponsor', 'intro_outro', and 'unrelated' only for chunks "
+            "that are genuinely empty of content, commercial, or entirely off-topic."
+        )
+    else:
+        relevance_guidance = (
+            "Classification guidance (highlights_first mode — prefer precision):\n"
+            "- Label as 'directly_relevant' only if the chunk contains specific evidence "
+            "that directly answers one or more targets.\n"
+            "- Label as 'partially_relevant' if the chunk has some relevant material but "
+            "is mostly off-topic or incomplete.\n"
+            "- Label as 'unrelated' if the chunk does not address the targets."
+        )
 
     system = (
         "You are a transcript chunk classifier. Determine whether a chunk of transcript "
@@ -121,8 +152,7 @@ def build_chunk_classification_messages(
         "- sponsor: product sponsorship, ad read, or promotional content\n"
         "- intro_outro: channel intro, outro, subscribe reminders, or off-topic framing\n"
         "- unrelated: content that has nothing to do with the targets\n\n"
-        "This is NOT summarization. Label based on whether the chunk contains direct "
-        "evidence, not whether it is generally related to the topic.\n\n"
+        f"{relevance_guidance}\n\n"
         "You must output ONLY valid JSON with this exact structure:\n"
         '{\n'
         '  "chunk_id": "<the chunk_id you were given>",\n'
@@ -153,6 +183,8 @@ def build_extraction_messages(
     targets: list[str],
     classified_chunks: list[dict],
     section_hints: tuple[str, ...] = (),
+    highlight_hints: tuple[str, ...] = (),
+    output_mode: str = "highlights_first",
 ) -> list[LLMMessage]:
     """Build messages to generate highlights and sections from relevant chunks.
 
@@ -193,6 +225,10 @@ def build_extraction_messages(
         classified_chunks: List of relevant chunks to extract from.
         section_hints: Suggested section titles from the intent rule.  Injected
             as advisory guidance — the LLM may deviate if the content warrants it.
+        highlight_hints: Suggested highlight angles from the intent rule.  Used in
+            full_detail mode to guide the LLM toward diverse, meaningful highlights.
+        output_mode: "full_detail" produces broader coverage with more sections and
+            points; "highlights_first" focuses on the most important highlights.
 
     Returns:
         [system message, user message]
@@ -214,6 +250,35 @@ def build_extraction_messages(
             f"omit or rename sections with no evidence):\n{hints_list}\n"
         )
 
+    if output_mode == "full_detail":
+        # In full_detail mode, do NOT ask the model to generate highlights.
+        # Asking for both highlights and comprehensive sections in one pass
+        # overloads 7B models — they produce 1 thin section and stop.
+        # Highlights are derived from sections programmatically after extraction.
+        depth_instructions = (
+            "Coverage requirements (full_detail mode):\n"
+            "- Set `highlights` to an empty array []. Do not generate highlights — "
+            "they will be derived from sections automatically.\n"
+            "- Focus all effort on producing comprehensive sections.\n"
+            "- Create one section per distinct topic area covered by the chunks; "
+            "use as many sections as the content genuinely supports.\n"
+            "- Section titles must name the specific content found — derive the title "
+            "from what the chunks actually discuss, not a generic label.\n"
+            "- Within each section, include every relevant supporting point the content provides.\n"
+            "- Include supporting_script for the 1–2 chunks per section that best illustrate "
+            "the content.\n"
+            "- Favour coverage and completeness over brevity.\n"
+            "- Only create a section if the chunks contain genuine evidence for it.\n"
+        )
+    else:
+        depth_instructions = (
+            "Coverage requirements (highlights_first mode):\n"
+            "- Produce the 3–5 most important highlights as the primary output\n"
+            "- Sections should be concise — aim for 2–3 key points each\n"
+            "- Supporting script is optional; include only for the most critical evidence\n"
+            "- Focus on the highest-impact, most specific evidence rather than exhaustive coverage\n"
+        )
+
     system = (
         "You are a precision video content extractor. Extract specific evidence from the "
         "provided transcript chunks that directly answers the user's request.\n\n"
@@ -225,6 +290,7 @@ def build_extraction_messages(
         "- supporting_script text should preserve the speaker's phrasing as closely as possible\n"
         "- If the chunks do not contain enough evidence for a target, omit that target rather "
         "than fabricating content\n"
+        f"{depth_instructions}\n"
         f"{section_hints_block}\n"
         "You must output ONLY valid JSON with this exact structure:\n"
         '{\n'
@@ -255,11 +321,25 @@ def build_extraction_messages(
         '}'
     )
 
+    # The closing instruction must match the mode.  For full_detail, "extract only
+    # what directly satisfies" conflicts with comprehensive coverage and causes
+    # 7B models to return empty arrays for vague prompts.
+    if output_mode == "full_detail":
+        closing_instruction = (
+            "Extract comprehensive evidence from the provided chunks to address the "
+            "request as thoroughly as the content allows. Respond with JSON only."
+        )
+    else:
+        closing_instruction = (
+            "Extract only the most important content that directly satisfies the "
+            "request. Respond with JSON only."
+        )
+
     user = (
         f'User request: "{user_prompt}"\n\n'
         f"Extraction targets:\n{targets_str}\n\n"
         f"Relevant transcript chunks:\n{chunks_str}\n\n"
-        f"Extract only what directly satisfies the request. Respond with JSON only."
+        f"{closing_instruction}"
     )
 
     return [

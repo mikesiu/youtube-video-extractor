@@ -48,6 +48,7 @@ class ClassificationService:
         targets: list[str],
         chunks: list[RetrievalResult],
         normalized_prompt: str | None = None,
+        output_mode: str = "highlights_first",
     ) -> list[ChunkClassification]:
         """Classify every chunk and return the full result list.
 
@@ -62,6 +63,8 @@ class ClassificationService:
             normalized_prompt: Expanded prompt from PromptAnalysis.normalized_prompt.
                 Used instead of user_prompt when classifying chunks so the LLM
                 sees the richer query.  Falls back to user_prompt if not provided.
+            output_mode: Passed to the classification prompt.  "full_detail" uses
+                inclusive classification so more chunks survive filtering.
 
         Returns:
             One ChunkClassification per input chunk, in the same order.
@@ -69,7 +72,7 @@ class ClassificationService:
         effective_prompt = normalized_prompt or user_prompt
         results: list[ChunkClassification] = []
         for chunk in chunks:
-            results.append(self._classify_one(effective_prompt, targets, chunk))
+            results.append(self._classify_one(effective_prompt, targets, chunk, output_mode=output_mode))
         return results
 
     def filter_relevant_chunks(
@@ -95,6 +98,7 @@ class ClassificationService:
         user_prompt: str,
         targets: list[str],
         chunk: RetrievalResult,
+        output_mode: str = "highlights_first",
     ) -> ChunkClassification:
         ts_start = seconds_to_timecode(chunk.start_seconds)
         ts_end = seconds_to_timecode(chunk.end_seconds)
@@ -106,27 +110,28 @@ class ClassificationService:
             chunk_id=chunk.chunk_logical_id,
             timestamp_start=ts_start,
             timestamp_end=ts_end,
+            output_mode=output_mode,
         )
 
         response = self._provider.chat(messages, json_mode=True)
 
         if response.parsed is None:
             logger.warning(
-                "ClassificationService: unparseable response for chunk %r — assigning 'unrelated'",
+                "ClassificationService: unparseable response for chunk %r — assigning fallback",
                 chunk.chunk_logical_id,
             )
-            return _fallback_classification(chunk)
+            return _fallback_classification(chunk, output_mode)
 
         parsed = response.parsed
         missing = _REQUIRED_KEYS - parsed.keys()
         if missing:
             logger.warning(
                 "ClassificationService: missing keys %s in response for chunk %r — "
-                "assigning 'unrelated'",
+                "assigning fallback",
                 sorted(missing),
                 chunk.chunk_logical_id,
             )
-            return _fallback_classification(chunk)
+            return _fallback_classification(chunk, output_mode)
 
         label = str(parsed.get("label", "unrelated"))
         if label not in _VALID_LABELS:
@@ -156,7 +161,14 @@ class ClassificationService:
         )
 
 
-def _fallback_classification(chunk: RetrievalResult) -> ChunkClassification:
+def _fallback_classification(
+    chunk: RetrievalResult,
+    output_mode: str = "highlights_first",
+) -> ChunkClassification:
+    # In full_detail mode, a parse failure should not silently discard the chunk.
+    # Defaulting to "partially_relevant" keeps the chunk in the extraction pool
+    # so it can still contribute to sections.
+    label = "partially_relevant" if output_mode == "full_detail" else "unrelated"
     return ChunkClassification(
         chunk_db_id=chunk.chunk_db_id,
         chunk_logical_id=chunk.chunk_logical_id,
@@ -164,7 +176,7 @@ def _fallback_classification(chunk: RetrievalResult) -> ChunkClassification:
         end_seconds=chunk.end_seconds,
         text=chunk.text,
         translated_text=chunk.translated_text,
-        label="unrelated",
+        label=label,
         confidence=0.0,
         matched_targets=[],
         reasons=[],

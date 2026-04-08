@@ -338,6 +338,59 @@ INTENT_RULES: tuple[IntentRule, ...] = (
             "limitations",
         ),
     ),
+    # broad_overview is placed after all specific intents so that specific intents
+    # (comparison, how_to, steps, etc.) always take priority as the primary intent.
+    # broad_overview only becomes primary when no specific intent matches.
+    # It CAN appear as a secondary intent to complement specific intents.
+    IntentRule(
+        name="broad_overview",
+        patterns=(
+            _rx(r"\bdetails?\s+of\b"),
+            _rx(r"\bfull\s+(detail|breakdown|overview|content|summary)\b"),
+            _rx(r"\bdetailed\s+breakdown\b"),
+            _rx(r"\btell\s+me\s+(everything|all)\b"),
+            _rx(r"\bwhat\s+(is|was|does)\s+(the\s+)?video\s+(about|cover|say|discuss|explain)\b"),
+            _rx(r"\bsummariz(e|ing)\b|\bsummarise\b"),
+            _rx(r"\boverview\b"),
+            _rx(r"\bcover\s+(everything|all)\b"),
+            _rx(r"\beverything\s+(mentioned|covered|discussed|said|in\s+the\s+video)\b"),
+            _rx(r"\bwhat\s+happened\b"),
+            _rx(r"\bprovide\s+(the\s+)?(detail|content|breakdown|overview)\b"),
+            _rx(r"\bfull\s+picture\b"),
+            _rx(r"\bgive\s+me\s+(all|everything)\b"),
+        ),
+        expansion_questions=(
+            "What are the main topics, themes, and subject areas covered in the video?",
+            "What specific claims, facts, demonstrations, or examples are presented?",
+            "What is the sequence and progression of the content?",
+            "What practical advice, instructions, or recommendations are given?",
+            "What concrete evidence, numbers, data points, or demonstrations are provided?",
+            "What conclusions, takeaways, or final recommendations are stated?",
+        ),
+        section_hints=(
+            "Introduction and context",
+            "Main topics covered",
+            "Key claims and evidence",
+            "Practical details and examples",
+            "Conclusions and takeaways",
+        ),
+        highlight_hints=(
+            "Most important finding or claim",
+            "Most actionable insight",
+            "Core conclusion",
+        ),
+        keywords_for_retrieval=(
+            "overview",
+            "details",
+            "explain",
+            "describe",
+            "discuss",
+            "demonstrate",
+            "main point",
+            "key",
+            "summary",
+        ),
+    ),
     IntentRule(
         name="general",
         patterns=(),

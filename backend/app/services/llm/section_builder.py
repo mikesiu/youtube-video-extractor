@@ -7,12 +7,19 @@ No LLM calls are made here.  This module only transforms and validates.
 """
 
 import logging
+import math
 
 from ...db.schemas import HighlightItem, SectionItem, SectionPoint, SupportingSnippet
+from ...utils.text import derive_title_from_text, extract_opening_sentences
+from ...utils.timecode import seconds_to_timecode
+from .types import ChunkClassification
 
 logger = logging.getLogger(__name__)
 
-_HIGHLIGHT_REQUIRED: frozenset[str] = frozenset({"title", "timestamp", "summary", "chunk_ids"})
+# chunk_ids is intentionally excluded from required fields: a 7B model often
+# omits it while still producing a valid highlight.  The field defaults to []
+# rather than causing the whole highlight to be silently dropped.
+_HIGHLIGHT_REQUIRED: frozenset[str] = frozenset({"title", "timestamp", "summary"})
 _SECTION_REQUIRED: frozenset[str] = frozenset({"title"})
 _POINT_REQUIRED: frozenset[str] = frozenset({"timestamp", "detail"})
 _SNIPPET_REQUIRED: frozenset[str] = frozenset({"timestamp_start", "timestamp_end", "text"})
@@ -126,40 +133,41 @@ def build_sections(raw: list[dict]) -> list[SectionItem]:
 
 
 def generate_fallback_highlights(sections: list[SectionItem]) -> list[HighlightItem]:
-    """Generate 1–3 highlights from section points when LLM produced none.
+    """Generate up to 5 highlights from section points when LLM produced none.
 
-    Selects the richest point (longest detail text, as a proxy for specificity)
-    from each of the top 3 sections that have at least one point.  No new
-    content is invented — all output is drawn directly from validated section
-    data.
+    Selects the top 2 richest points (by detail text length, as a proxy for
+    specificity) from each section that has at least one point, until 5
+    highlights have been collected.  No new content is invented — all output
+    is drawn directly from validated section data.
 
     Args:
         sections: Validated sections from build_sections().
 
     Returns:
-        Up to 3 HighlightItem objects derived from existing section content,
+        Up to 5 HighlightItem objects derived from existing section content,
         or an empty list if no sections have points.
     """
     highlights: list[HighlightItem] = []
+    _MAX_HIGHLIGHTS = 5
+    _PER_SECTION = 2
 
     for section in sections:
-        if not section.points:
+        if not section.points or len(highlights) >= _MAX_HIGHLIGHTS:
             continue
 
-        # Prefer the point with the most detail text (longer = more specific)
-        best_point = max(section.points, key=lambda p: len(p.detail))
-
-        highlights.append(
-            HighlightItem(
-                title=section.title,
-                timestamp=best_point.timestamp,
-                summary=best_point.detail,
-                chunk_ids=[],  # section points do not carry chunk_id at this stage
+        # Sort points by detail length descending; take up to _PER_SECTION per section
+        sorted_points = sorted(section.points, key=lambda p: len(p.detail), reverse=True)
+        for point in sorted_points[:_PER_SECTION]:
+            highlights.append(
+                HighlightItem(
+                    title=section.title,
+                    timestamp=point.timestamp,
+                    summary=point.detail,
+                    chunk_ids=[],  # section points do not carry chunk_id at this stage
+                )
             )
-        )
-
-        if len(highlights) >= 3:
-            break
+            if len(highlights) >= _MAX_HIGHLIGHTS:
+                break
 
     if highlights:
         logger.info(
@@ -170,6 +178,77 @@ def generate_fallback_highlights(sections: list[SectionItem]) -> list[HighlightI
         logger.info("section_builder: no section points available for fallback highlights")
 
     return highlights
+
+
+# Fallback section constants.
+# _MAX_POINTS_PER_FALLBACK_SECTION caps raw transcript points so sections stay
+# readable.  _FALLBACK_POINT_MAX_CHARS limits each point to ~2 sentences so
+# individual points do not become paragraph-length blocks.
+_MAX_POINTS_PER_FALLBACK_SECTION: int = 3
+_FALLBACK_POINT_MAX_CHARS: int = 200
+
+
+def generate_fallback_sections(
+    chunks: list[ChunkClassification],
+    max_sections: int = 6,
+) -> list[SectionItem]:
+    """Create readable sections from chunks when the LLM produced none.
+
+    Used as a last-resort fallback in full_detail mode when the LLM returns an
+    empty sections array.  Chunks are grouped sequentially into at most
+    max_sections sections.  Each section uses at most _MAX_POINTS_PER_FALLBACK_SECTION
+    points, and each point is trimmed to the first complete sentence(s) within
+    _FALLBACK_POINT_MAX_CHARS so the output stays concise.  Section titles are
+    derived heuristically from the first chunk's text rather than raw timestamps.
+
+    No content is synthesized or inferred.
+
+    Args:
+        chunks: Relevant ChunkClassification items, already filtered.
+        max_sections: Maximum number of sections to produce.
+
+    Returns:
+        List of SectionItem objects, or empty list if chunks is empty.
+    """
+    if not chunks:
+        return []
+
+    group_size = max(1, math.ceil(len(chunks) / max_sections))
+    sections: list[SectionItem] = []
+
+    for i in range(0, len(chunks), group_size):
+        group = chunks[i : i + group_size]
+        first = group[0]
+
+        # Derive a heuristic title from the first chunk's opening text.
+        # Fall back to the start timecode if the text is empty or too short
+        # to produce a useful title.
+        title = derive_title_from_text(first.text) or (
+            f"Content at {seconds_to_timecode(first.start_seconds)}"
+        )
+
+        # Take the first _MAX_POINTS_PER_FALLBACK_SECTION chunks from the group
+        # and trim each to opening sentences so points are readable, not dumps.
+        points: list[SectionPoint] = []
+        for c in group[:_MAX_POINTS_PER_FALLBACK_SECTION]:
+            detail = extract_opening_sentences(c.text, max_chars=_FALLBACK_POINT_MAX_CHARS)
+            if detail:
+                points.append(
+                    SectionPoint(
+                        timestamp=seconds_to_timecode(c.start_seconds),
+                        detail=detail,
+                    )
+                )
+
+        if points:
+            sections.append(SectionItem(title=title, points=points, supporting_script=[]))
+
+    logger.info(
+        "section_builder: generated %d fallback section(s) from %d chunks",
+        len(sections),
+        len(chunks),
+    )
+    return sections
 
 
 # ---------------------------------------------------------------------------

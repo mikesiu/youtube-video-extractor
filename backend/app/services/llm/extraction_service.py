@@ -24,6 +24,7 @@ from .base import LLMProvider
 from .intent_rules import (
     build_normalized_prompt,
     build_retrieval_query,
+    preferred_highlight_hints,
     preferred_section_hints,
 )
 from .prompt_templates import build_extraction_messages, build_prompt_analysis_messages
@@ -64,6 +65,7 @@ class ExtractionService:
         detection, normalized_prompt = build_normalized_prompt(user_prompt)
         retrieval_query = build_retrieval_query(user_prompt)
         section_hints = preferred_section_hints(user_prompt)
+        highlight_hints = preferred_highlight_hints(user_prompt)
 
         logger.info(
             "ExtractionService.analyze_prompt: intent_type=%r  secondary=%r",
@@ -83,7 +85,8 @@ class ExtractionService:
                 "falling back to normalized prompt as single target"
             )
             return _fallback_analysis(
-                user_prompt, detection, normalized_prompt, retrieval_query, section_hints
+                user_prompt, detection, normalized_prompt, retrieval_query, section_hints,
+                highlight_hints,
             )
 
         parsed = response.parsed
@@ -95,7 +98,8 @@ class ExtractionService:
                 sorted(missing),
             )
             return _fallback_analysis(
-                user_prompt, detection, normalized_prompt, retrieval_query, section_hints
+                user_prompt, detection, normalized_prompt, retrieval_query, section_hints,
+                highlight_hints,
             )
 
         targets = list(parsed.get("targets") or [normalized_prompt])
@@ -111,6 +115,7 @@ class ExtractionService:
             normalized_prompt=normalized_prompt,
             retrieval_query=retrieval_query,
             section_hints=section_hints,
+            highlight_hints=highlight_hints,
         )
 
     def extract(
@@ -119,6 +124,8 @@ class ExtractionService:
         targets: list[str],
         relevant_chunks: list[ChunkClassification],
         section_hints: tuple[str, ...] = (),
+        highlight_hints: tuple[str, ...] = (),
+        output_mode: str = "highlights_first",
     ) -> ExtractionResult:
         """Generate highlights and sections from relevant transcript chunks.
 
@@ -158,7 +165,10 @@ class ExtractionService:
         ]
 
         messages = build_extraction_messages(
-            user_prompt, targets, chunk_dicts, section_hints=section_hints
+            user_prompt, targets, chunk_dicts,
+            section_hints=section_hints,
+            highlight_hints=highlight_hints,
+            output_mode=output_mode,
         )
         response = self._provider.chat(messages, json_mode=True)
 
@@ -177,11 +187,20 @@ class ExtractionService:
                 sorted(missing),
             )
 
-        return ExtractionResult(
+        result = ExtractionResult(
             highlights=list(parsed.get("highlights") or []),
             sections=list(parsed.get("sections") or []),
             raw_llm_output=response.content,
         )
+        if not result.highlights and not result.sections:
+            logger.warning(
+                "ExtractionService.extract: LLM returned no content "
+                "(output_mode=%r, chunks=%d) — raw: %.300r",
+                output_mode,
+                len(relevant_chunks),
+                response.content,
+            )
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -195,6 +214,7 @@ def _fallback_analysis(
     normalized_prompt: str,
     retrieval_query: str,
     section_hints: tuple[str, ...],
+    highlight_hints: tuple[str, ...] = (),
 ) -> PromptAnalysis:
     return PromptAnalysis(
         targets=[normalized_prompt or user_prompt],
@@ -205,4 +225,5 @@ def _fallback_analysis(
         normalized_prompt=normalized_prompt,
         retrieval_query=retrieval_query,
         section_hints=section_hints,
+        highlight_hints=highlight_hints,
     )

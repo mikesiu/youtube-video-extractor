@@ -31,7 +31,12 @@ from ...services.asr.registry import get_asr_provider
 from ...services.llm.classification_service import ClassificationService
 from ...services.llm.extraction_service import ExtractionService
 from ...services.llm.ollama_client import get_llm_provider
-from ...services.llm.section_builder import build_highlights, build_sections, generate_fallback_highlights
+from ...services.llm.section_builder import (
+    build_highlights,
+    build_sections,
+    generate_fallback_highlights,
+    generate_fallback_sections,
+)
 from ...services.llm.types import ChunkClassification, ExtractionResult
 from ...services.retrieval.embedding_retriever import EmbeddingRetriever
 from ...services.retrieval.keyword_retriever import KeywordRetriever
@@ -139,11 +144,16 @@ def run_extraction_job(job_id: str) -> None:
 
         # --- Stage 10: retrieving_chunks ----------------------------------
         # Use retrieval_query (normalized prompt + BM25 keyword tail) for better recall.
+        # full_detail uses a higher top_k so more candidates reach classification.
         tracker.set_stage("retrieving_chunks")
         retrieval_query = prompt_analysis.retrieval_query or job.user_prompt
-        retrieved = _retrieve_chunks(db, transcript.id, retrieval_query, settings)
+        retrieved = _retrieve_chunks(
+            db, transcript.id, retrieval_query, settings, job.output_mode
+        )
 
         # --- Stage 11: classifying_chunks ---------------------------------
+        # output_mode is forwarded so full_detail uses inclusive classification,
+        # allowing more chunks to reach the extraction step.
         tracker.set_stage("classifying_chunks")
         classification_svc = ClassificationService(llm_provider)
         all_classifications = classification_svc.classify_chunks(
@@ -151,6 +161,7 @@ def run_extraction_job(job_id: str) -> None:
             prompt_analysis.targets,
             retrieved,
             normalized_prompt=prompt_analysis.normalized_prompt or None,
+            output_mode=job.output_mode,
         )
         _persist_chunk_labels(db, job.id, all_classifications)
         relevant = classification_svc.filter_relevant_chunks(all_classifications)
@@ -164,7 +175,27 @@ def run_extraction_job(job_id: str) -> None:
             prompt_analysis.targets,
             relevant,
             section_hints=prompt_analysis.section_hints,
+            highlight_hints=prompt_analysis.highlight_hints,
+            output_mode=job.output_mode,
         )
+
+        # --- full_detail section fallback -----------------------------------
+        # In full_detail mode the LLM is only asked to produce sections (not
+        # highlights).  If it returns an empty sections array — either because
+        # the model truncated or the prompt was too demanding — reconstruct
+        # sections directly from the relevant chunks so the result is never empty.
+        if job.output_mode == "full_detail" and not extraction_result.sections and relevant:
+            logger.info(
+                "job=%s  full_detail extraction returned no sections — "
+                "applying chunk-based fallback sections",
+                job.id,
+            )
+            fallback_sections = generate_fallback_sections(relevant)
+            extraction_result = ExtractionResult(
+                highlights=extraction_result.highlights,
+                sections=[s.model_dump() for s in fallback_sections],
+                raw_llm_output=extraction_result.raw_llm_output,
+            )
 
         # --- Stage 13: persisting_result ----------------------------------
         # set_stage("persisting_result") also sets status="completed" and pct=100
@@ -393,11 +424,21 @@ def _retrieve_chunks(
     transcript_id: str,
     query: str,
     settings: object,
+    output_mode: str = "highlights_first",
 ) -> list[RetrievalResult]:
-    """Retrieve top-k candidate chunks using keyword search and optionally embeddings."""
-    keyword_results = KeywordRetriever(db, transcript_id).search(
-        query, top_k=settings.retrieval_top_k
+    """Retrieve top-k candidate chunks using keyword search and optionally embeddings.
+
+    full_detail mode uses settings.retrieval_top_k_full_detail (default 25) so that
+    the downstream classification and extraction steps have more candidates to work
+    with.  highlights_first uses settings.retrieval_top_k (default 10).
+    """
+    top_k = (
+        settings.retrieval_top_k_full_detail
+        if output_mode == "full_detail"
+        else settings.retrieval_top_k
     )
+
+    keyword_results = KeywordRetriever(db, transcript_id).search(query, top_k=top_k)
 
     if not settings.enable_embedding_retrieval:
         return keyword_results
@@ -405,7 +446,7 @@ def _retrieve_chunks(
     try:
         embedding_results = EmbeddingRetriever(
             db, transcript_id, settings.embedding_model_name
-        ).search(query, top_k=settings.retrieval_top_k)
+        ).search(query, top_k=top_k)
     except RuntimeError as exc:
         logger.warning(
             "Embedding retrieval skipped — %s. Falling back to keyword results.", exc
@@ -414,7 +455,7 @@ def _retrieve_chunks(
 
     return reciprocal_rank_fusion(
         [keyword_results, embedding_results],
-        top_k=settings.retrieval_top_k,
+        top_k=top_k,
     )
 
 
@@ -452,25 +493,39 @@ def _persist_final_result(
 ) -> None:
     """Persist highlights, sections, and the full result envelope.
 
-    Applies fallback highlight generation if the LLM returned no highlights
-    but sections contain usable points.  Deletes any pre-existing result row
-    for this job so that a retried job always produces a fresh result.
-    """
-    highlights = list(extraction_result.highlights)
-    sections = list(extraction_result.sections)
+    Raw LLM dicts are passed through section_builder for validation before
+    storage.  Malformed items are dropped with logging rather than stored in a
+    shape that would later fail Pydantic validation in the API route.
 
-    if not highlights and sections:
-        # Build typed sections to access points, then derive fallback highlights.
-        typed_sections = build_sections(sections)
+    Fallback highlight generation runs when the LLM returned no highlights but
+    sections contain usable points.  Deletes any pre-existing result row for
+    this job so that a retried job always produces a fresh result.
+    """
+    # Validate raw LLM output — drops malformed items, converts to typed objects.
+    typed_highlights = build_highlights(extraction_result.highlights)
+    typed_sections = build_sections(extraction_result.sections)
+
+    highlights = [h.model_dump() for h in typed_highlights]
+    sections = [s.model_dump() for s in typed_sections]
+
+    if not highlights:
         fallback = generate_fallback_highlights(typed_sections)
         if fallback:
-            # Store as plain dicts to match the existing raw-list convention.
             highlights = [h.model_dump() for h in fallback]
             logger.info(
                 "job=%s  applied %d fallback highlight(s) from section points",
                 job.id,
                 len(highlights),
             )
+
+    if not highlights and not sections:
+        logger.warning(
+            "job=%s  extraction returned no content "
+            "(output_mode=%r, raw_llm_output=%.300r)",
+            job.id,
+            job.output_mode,
+            extraction_result.raw_llm_output,
+        )
 
     result_envelope = {
         "job_id": job.id,
