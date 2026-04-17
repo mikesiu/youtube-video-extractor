@@ -13,11 +13,19 @@ class Settings(BaseSettings):
     ollama_qwen_model: str = "qwen2.5:7b-instruct"
     ollama_llama_model: str = "llama3.1:8b-instruct"
     ollama_request_timeout: int = 120  # seconds
+    ollama_num_ctx: int = 32768  # context window tokens sent to Ollama; increase for full_transcript mode
 
     default_asr_engine: str = "faster_whisper"
     default_llm_model: str = "qwen2.5-7b-instruct"
 
     audio_cache_dir: str = "./audio_cache"
+
+    # Dolphin ASR settings
+    dolphin_venv_python: str = ".venv-dolphin/bin/python"
+    dolphin_runner_script: str = "scripts/dolphin_runner.py"
+    dolphin_model_dir: str = "~/.cache/dolphin"
+    dolphin_model_size: str = "small"
+    dolphin_device: str = "cpu"
 
     # faster-whisper settings
     # Model sizes: tiny | base | small | medium | large-v2 | large-v3

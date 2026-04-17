@@ -17,7 +17,7 @@ class IntentRule:
 
 
 def _rx(pattern: str) -> Pattern[str]:
-    return re.compile(pattern, re.IGNORECASE)
+    return re.compile(pattern, re.IGNORECASE | re.UNICODE)
 
 
 INTENT_RULES: tuple[IntentRule, ...] = (
@@ -29,6 +29,8 @@ INTENT_RULES: tuple[IntentRule, ...] = (
             _rx(r"\bversus\b|\bvs\.?\b"),
             _rx(r"\bdifference(s)?\b"),
             _rx(r"\bbetter than\b|\bwhich is better\b"),
+            # Chinese patterns
+            _rx(r"比較|對比|區別|差異|哪個好|哪個更好|vs|versus"),
         ),
         expansion_questions=(
             "What items, tools, models, or approaches are being compared?",
@@ -68,6 +70,8 @@ INTENT_RULES: tuple[IntentRule, ...] = (
             _rx(r"\bwhich one should i choose\b"),
             _rx(r"\bbest\b.*\bfor\b"),
             _rx(r"\bworth it\b"),
+            # Chinese patterns
+            _rx(r"推薦|建議|應該用|應該選|哪個適合|值得"),
         ),
         expansion_questions=(
             "What option is recommended or preferred?",
@@ -102,6 +106,8 @@ INTENT_RULES: tuple[IntentRule, ...] = (
             _rx(r"\bsetup\b|\bset up\b"),
             _rx(r"\binstall\b|\binstallation\b"),
             _rx(r"\bconfigure\b|\bconfiguration\b"),
+            # Chinese patterns
+            _rx(r"如何|怎麼|怎樣|怎麽|點樣|設置|安裝|配置|教學"),
         ),
         expansion_questions=(
             "What steps or instructions are described?",

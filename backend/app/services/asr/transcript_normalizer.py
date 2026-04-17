@@ -2,6 +2,7 @@
 
 from typing import Any, Iterable
 
+from ...utils.asr_corrections import apply_asr_corrections
 from ..youtube.caption_service import CaptionSegment
 from .base import TranscriptSegment
 
@@ -23,7 +24,7 @@ def normalize_faster_whisper(
     """
     result: list[TranscriptSegment] = []
     for i, seg in enumerate(segments):
-        text = seg.text.strip()
+        text = apply_asr_corrections(seg.text.strip())
         if not text:
             continue
         result.append(

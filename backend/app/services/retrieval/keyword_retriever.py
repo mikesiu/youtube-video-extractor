@@ -44,15 +44,32 @@ _BM25_B: float = 0.75   # length normalisation weight
 
 _TOKENISE_RE = re.compile(r"[^\w]+", re.UNICODE)
 
+# CJK Unicode ranges: Unified Ideographs, Extension A, Compatibility Ideographs,
+# Hangul syllables, Hiragana, Katakana.
+_CJK_RE = re.compile(
+    r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff"
+    r"\uac00-\ud7af\u3040-\u309f\u30a0-\u30ff]"
+)
+
 
 def _tokenise(text: str) -> list[str]:
-    """Lowercase-and-split tokeniser.
+    """Multilingual tokeniser supporting CJK + Latin scripts.
 
-    Splits on any run of non-word characters (Unicode-aware).
+    CJK characters (Chinese, Japanese, Korean) are each emitted as individual
+    tokens because CJK text has no whitespace between words.  Latin/ASCII runs
+    are split on non-word characters and lowercased, as before.
 
-    MVP — see module docstring for multilingual limitations.
+    Example: "N8N係一個Claude" → ["n8n", "係", "一", "個", "claude"]
     """
-    return [t for t in _TOKENISE_RE.split(text.lower()) if t]
+    tokens: list[str] = []
+    # Insert a space before/after every CJK character so the subsequent
+    # non-word split produces individual character tokens for CJK while
+    # preserving word-level tokens for Latin/ASCII.
+    spaced = _CJK_RE.sub(lambda m: f" {m.group()} ", text.lower())
+    for token in _TOKENISE_RE.split(spaced):
+        if token:
+            tokens.append(token)
+    return tokens
 
 
 # ---------------------------------------------------------------------------

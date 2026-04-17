@@ -4,6 +4,9 @@ All tests are pure — no model loading, no network, no audio files.
 faster-whisper segment objects are replaced with simple stubs.
 """
 
+import json
+from pathlib import Path
+
 import pytest
 
 from app.services.asr.base import ASRProvider, TranscriptSegment
@@ -188,16 +191,58 @@ def test_get_asr_provider_error_message_lists_available() -> None:
 
 
 # ---------------------------------------------------------------------------
-# DolphinService stub
+# DolphinService — subprocess-based implementation
 # ---------------------------------------------------------------------------
 
 
-def test_dolphin_raises_not_implemented() -> None:
+def test_dolphin_translate_raises_not_implemented() -> None:
+    """Dolphin does not support translation — must raise NotImplementedError."""
     from pathlib import Path
+    from unittest.mock import patch
 
     svc = DolphinService()
-    with pytest.raises(NotImplementedError, match="faster_whisper"):
-        svc.transcribe(Path("audio.wav"))
+    with pytest.raises(NotImplementedError, match="does not support translation"):
+        svc.transcribe(Path("audio.wav"), task="translate")
+
+
+def test_dolphin_missing_audio_raises() -> None:
+    """transcribe() raises FileNotFoundError for a missing audio file."""
+    svc = DolphinService()
+    with pytest.raises(FileNotFoundError):
+        svc.transcribe(Path("/nonexistent/audio.wav"))
+
+
+def test_dolphin_parse_output_segments() -> None:
+    """_parse_output converts runner JSON into TranscriptSegment list."""
+    svc = DolphinService()
+    raw = json.dumps([
+        {"segment_id": "seg_00000", "start": 0.0, "end": 3.5,
+         "text": "你好世界", "language": "zh", "region": "TW", "source": "dolphin"},
+        {"segment_id": "seg_00001", "start": 3.5, "end": 7.0,
+         "text": "這是測試", "language": "zh", "region": "TW", "source": "dolphin"},
+    ])
+    segments = svc._parse_output(raw, "zh-TW")
+    assert len(segments) == 2
+    assert segments[0].text == "你好世界"
+    assert segments[0].language == "zh-TW"
+    assert segments[0].start == 0.0
+    assert segments[1].end == 7.0
+    assert segments[0].source == "dolphin"
+
+
+def test_dolphin_parse_output_empty() -> None:
+    """_parse_output returns empty list for empty JSON array."""
+    svc = DolphinService()
+    assert svc._parse_output("[]", None) == []
+
+
+def test_dolphin_language_mapping() -> None:
+    """_parse_language maps BCP-47 codes to Dolphin lang/region pairs."""
+    svc = DolphinService()
+    assert svc._parse_language("zh-TW") == ("zh", "TW")
+    assert svc._parse_language("zh-HK") == ("zh", "HK")
+    assert svc._parse_language("en") == ("en", None)
+    assert svc._parse_language(None) == (None, None)
 
 
 # ---------------------------------------------------------------------------

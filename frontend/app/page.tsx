@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchResult, pollJob, submitExtraction } from "@/lib/api";
 import type { JobStatusResponse, ResultResponse } from "@/lib/types";
 import HighlightSummaryCard from "@/components/HighlightSummaryCard";
@@ -53,10 +53,22 @@ export default function Home() {
   const [result, setResult] = useState<ResultResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Ref guard: prevents a second submit while one is already in flight, even
+  // if React hasn't committed the "submitting" state update yet.
+  const isSubmittingRef = useRef(false);
+
   // -------------------------------------------------------------------------
   // Polling effect
   //
-  // Starts when pageState === "polling".  Stops immediately on:
+  // Uses recursive setTimeout instead of setInterval so only one poll request
+  // is ever in-flight at a time.  With setInterval an async callback that
+  // takes longer than the interval fires the next tick before the previous one
+  // resolves, causing concurrent ticks.  A stale slow tick that resolves after
+  // a fast tick already saw "completed" would overwrite jobStatus back to an
+  // earlier value (e.g. progress 0%, stage null → "Starting… 0%"), which is
+  // the bug this change fixes.
+  //
+  // Stops immediately on:
   //   - job completing (sets pageState to "completed")
   //   - job failing   (sets pageState to "failed")
   //   - component unmounting (effect cleanup)
@@ -64,25 +76,29 @@ export default function Home() {
   useEffect(() => {
     if (pageState !== "polling" || jobId === null) return;
 
-    // Guard so callbacks from in-flight requests after unmount are ignored.
-    let active = true;
+    // Captured job ID: any poll response for a different job is ignored.
+    const expectedJobId = jobId;
 
-    const id = setInterval(async () => {
+    // active=false is set by the cleanup and tells any in-flight async tick
+    // that it should discard its result.
+    let active = true;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    async function tick() {
+      if (!active) return;
+
       try {
-        const status = await pollJob(jobId);
-        if (!active) return;
+        const status = await pollJob(expectedJobId);
+
+        // Discard if the effect was cleaned up while the request was in flight,
+        // or if the job ID somehow changed (belt-and-suspenders check).
+        if (!active || expectedJobId !== jobId) return;
 
         setJobStatus(status);
 
         if (status.status === "completed") {
-          clearInterval(id);
           try {
-            const res = await fetchResult(jobId);
-            // Fetch result before transitioning state so both setResult and
-            // setPageState("completed") are batched into the same render.
-            // Calling setPageState first would trigger the effect cleanup
-            // (active = false) before fetchResult resolves, silently
-            // dropping the result.
+            const res = await fetchResult(expectedJobId);
             if (!active) return;
             setResult(res);
             setPageState("completed");
@@ -93,21 +109,32 @@ export default function Home() {
             );
             setPageState("failed");
           }
-        } else if (status.status === "failed") {
-          clearInterval(id);
+          return; // terminal — do not schedule next tick
+        }
+
+        if (status.status === "failed") {
+          if (!active) return;
           setErrorMessage(
             status.error_message ?? "Job failed without an error message."
           );
           setPageState("failed");
+          return; // terminal — do not schedule next tick
         }
       } catch {
         // Transient network error — keep polling; do not stop the job.
       }
-    }, 2000);
+
+      // Non-terminal: schedule next poll only if still active.
+      if (active) {
+        timeoutId = setTimeout(tick, 2000);
+      }
+    }
+
+    timeoutId = setTimeout(tick, 2000);
 
     return () => {
       active = false;
-      clearInterval(id);
+      if (timeoutId !== null) clearTimeout(timeoutId);
     };
   }, [pageState, jobId]);
 
@@ -121,6 +148,11 @@ export default function Home() {
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // Ref guard prevents a second submission if the user somehow triggers the
+    // form before the "submitting" state update is committed (e.g. rapid double
+    // click before React disables the button).
+    if (isSubmittingRef.current || isRunning) return;
+    isSubmittingRef.current = true;
     setErrorMessage(null);
     setResult(null);
     setJobStatus(null);
@@ -139,9 +171,11 @@ export default function Home() {
         show_evidence: form.show_evidence,
         preserve_original_transcript: form.preserve_original_transcript,
       });
+      isSubmittingRef.current = false;
       setJobId(res.job_id);
       setPageState("polling");
     } catch (err) {
+      isSubmittingRef.current = false;
       setErrorMessage(
         err instanceof Error ? err.message : "Submission failed."
       );
@@ -261,13 +295,15 @@ export default function Home() {
             <label className="block text-sm font-medium text-zinc-700">
               Translate to (optional)
             </label>
-            <input
-              type="text"
-              placeholder="e.g. en, fr, de"
+            <select
               value={form.translation_target}
               onChange={(e) => setField("translation_target", e.target.value)}
               className="mt-1 w-full rounded border border-zinc-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
+            >
+              <option value="">None</option>
+              <option value="en">English</option>
+              <option value="zh-TW">Traditional Chinese</option>
+            </select>
           </div>
         </div>
 
@@ -284,7 +320,15 @@ export default function Home() {
             >
               <option value="highlights_first">Highlights first</option>
               <option value="full_detail">Full detail</option>
+              <option value="full_transcript">Full Transcript</option>
             </select>
+            {form.output_mode === "full_transcript" && (
+              <p className="mt-1 text-xs text-zinc-500">
+                Sends the entire transcript to the LLM at once — best for broad
+                summaries and Q&amp;A. Works best with Llama (128K context). Qwen
+                handles up to ~25 min videos.
+              </p>
+            )}
           </div>
 
           <div>

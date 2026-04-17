@@ -16,6 +16,18 @@ from .base import LLMMessage
 from .intent_rules import get_intent_rule
 
 
+def _language_instruction(output_language: str) -> str:
+    """Return a language constraint line for the given BCP-47 target, or empty string."""
+    if output_language == "zh-TW":
+        return (
+            "IMPORTANT: You MUST respond in Traditional Chinese (繁體中文). "
+            "Do NOT use Simplified Chinese (简体中文) characters under any circumstances.\n"
+        )
+    if output_language == "en":
+        return "IMPORTANT: You MUST respond in English.\n"
+    return ""
+
+
 def build_prompt_analysis_messages(
     user_prompt: str,
     intent_type: str = "general",
@@ -93,6 +105,7 @@ def build_chunk_classification_messages(
     timestamp_start: str,
     timestamp_end: str,
     output_mode: str = "highlights_first",
+    output_language: str = "",
 ) -> list[LLMMessage]:
     """Build messages to classify a single transcript chunk.
 
@@ -140,7 +153,9 @@ def build_chunk_classification_messages(
             "- Label as 'unrelated' if the chunk does not address the targets."
         )
 
+    lang_line = _language_instruction(output_language)
     system = (
+        f"{lang_line}"
         "You are a transcript chunk classifier. Determine whether a chunk of transcript "
         "text contains direct evidence for the user's extraction targets.\n\n"
         "Labels:\n"
@@ -185,6 +200,7 @@ def build_extraction_messages(
     section_hints: tuple[str, ...] = (),
     highlight_hints: tuple[str, ...] = (),
     output_mode: str = "highlights_first",
+    output_language: str = "",
 ) -> list[LLMMessage]:
     """Build messages to generate highlights and sections from relevant chunks.
 
@@ -273,26 +289,18 @@ def build_extraction_messages(
     else:
         depth_instructions = (
             "Coverage requirements (highlights_first mode):\n"
-            "- Produce the 3–5 most important highlights as the primary output\n"
-            "- Sections should be concise — aim for 2–3 key points each\n"
-            "- Supporting script is optional; include only for the most critical evidence\n"
-            "- Focus on the highest-impact, most specific evidence rather than exhaustive coverage\n"
+            "- Produce the 3–5 most important highlights as the primary output.\n"
+            "- For EACH highlight, create exactly one matching section that expands it:\n"
+            "  * The section title must match the highlight title exactly.\n"
+            "  * The section points provide the detailed evidence behind that highlight.\n"
+            "  * Include supporting_script for the 1–2 chunks that best support the highlight.\n"
+            "- Do not create sections that have no corresponding highlight.\n"
+            "- Focus on the highest-impact, most specific evidence rather than exhaustive coverage.\n"
         )
 
-    system = (
-        "You are a precision video content extractor. Extract specific evidence from the "
-        "provided transcript chunks that directly answers the user's request.\n\n"
-        "Rules:\n"
-        "- Do NOT produce a generic summary of the video\n"
-        "- Only use content from the provided chunks — do not hallucinate or add information "
-        "not present in the text\n"
-        "- Every highlight and section point must reference a specific chunk_id and timestamp\n"
-        "- supporting_script text should preserve the speaker's phrasing as closely as possible\n"
-        "- If the chunks do not contain enough evidence for a target, omit that target rather "
-        "than fabricating content\n"
-        f"{depth_instructions}\n"
-        f"{section_hints_block}\n"
-        "You must output ONLY valid JSON with this exact structure:\n"
+    # Schema is placed FIRST so small models see it before any other instruction.
+    required_schema = (
+        'REQUIRED OUTPUT FORMAT — you MUST use exactly these two top-level keys:\n'
         '{\n'
         '  "highlights": [\n'
         '    {\n'
@@ -318,7 +326,26 @@ def build_extraction_messages(
         '      ]\n'
         '    }\n'
         '  ]\n'
-        '}'
+        '}\n'
+        'Do NOT invent other top-level keys. Output ONLY this JSON — no prose, no explanation.\n'
+    )
+
+    lang_line = _language_instruction(output_language)
+    system = (
+        f"{required_schema}\n"
+        f"{lang_line}"
+        "You are a precision video content extractor. Extract specific evidence from the "
+        "provided transcript chunks that directly answers the user's request.\n\n"
+        "Rules:\n"
+        "- Do NOT produce a generic summary of the video\n"
+        "- Only use content from the provided chunks — do not hallucinate or add information "
+        "not present in the text\n"
+        "- Every highlight and section point must reference a specific chunk_id and timestamp\n"
+        "- supporting_script text should preserve the speaker's phrasing as closely as possible\n"
+        "- If the chunks do not contain enough evidence for a target, omit that target rather "
+        "than fabricating content\n"
+        f"{depth_instructions}\n"
+        f"{section_hints_block}"
     )
 
     # The closing instruction must match the mode.  For full_detail, "extract only
@@ -340,6 +367,107 @@ def build_extraction_messages(
         f"Extraction targets:\n{targets_str}\n\n"
         f"Relevant transcript chunks:\n{chunks_str}\n\n"
         f"{closing_instruction}"
+    )
+
+    return [
+        LLMMessage(role="system", content=system),
+        LLMMessage(role="user", content=user),
+    ]
+
+
+def build_full_transcript_messages(
+    user_prompt: str,
+    all_chunks: list[dict],
+    output_language: str = "",
+) -> list[LLMMessage]:
+    """Build messages to process the COMPLETE video transcript in one LLM call.
+
+    Unlike build_extraction_messages (which receives only pre-filtered chunks),
+    this function receives every chunk in timestamp order.  The LLM is asked to
+    cover the whole video rather than focus on a narrow keyword match.
+
+    Use this for 'full_transcript' output_mode jobs — broad summaries and
+    open-ended Q&A where no content should be excluded up front.
+
+    Each dict in all_chunks must contain:
+        chunk_id, text, timestamp_start, timestamp_end
+
+    Required output schema is identical to build_extraction_messages so that
+    the existing result rendering pipeline works without changes.
+
+    Args:
+        user_prompt: The user's original prompt (question or summary request).
+        all_chunks: Every chunk for this transcript, ordered by start_seconds.
+        output_language: BCP-47 code for LLM output language (e.g. "zh-TW").
+
+    Returns:
+        [system message, user message]
+    """
+    lang_line = _language_instruction(output_language)
+
+    # Same schema block used in build_extraction_messages — keeps UI compatible.
+    required_schema = (
+        'REQUIRED OUTPUT FORMAT — you MUST use exactly these two top-level keys:\n'
+        '{\n'
+        '  "highlights": [\n'
+        '    {\n'
+        '      "title": "<short headline>",\n'
+        '      "timestamp": "<hh:mm:ss>",\n'
+        '      "summary": "<one sentence of direct evidence from the chunk>",\n'
+        '      "chunk_ids": ["<chunk_id>"]\n'
+        '    }\n'
+        '  ],\n'
+        '  "sections": [\n'
+        '    {\n'
+        '      "title": "<section topic>",\n'
+        '      "points": [\n'
+        '        { "timestamp": "<hh:mm:ss>", "detail": "<specific evidence>" }\n'
+        '      ],\n'
+        '      "supporting_script": [\n'
+        '        {\n'
+        '          "chunk_id": "<chunk_id>",\n'
+        '          "timestamp_start": "<hh:mm:ss>",\n'
+        '          "timestamp_end": "<hh:mm:ss>",\n'
+        '          "text": "<verbatim or near-verbatim excerpt>"\n'
+        '        }\n'
+        '      ]\n'
+        '    }\n'
+        '  ]\n'
+        '}\n'
+        'Do NOT invent other top-level keys. Output ONLY this JSON — no prose, no explanation.\n'
+    )
+
+    chunk_parts: list[str] = []
+    for c in all_chunks:
+        chunk_parts.append(
+            f"[{c['chunk_id']}] {c['timestamp_start']} \u2192 {c['timestamp_end']}\n{c['text']}"
+        )
+    chunks_str = "\n\n".join(chunk_parts)
+
+    system = (
+        f"{required_schema}\n"
+        f"{lang_line}"
+        "You are a comprehensive video analyst. The complete transcript of a YouTube video "
+        "is provided below in timestamp order. Read the ENTIRE transcript before responding.\n\n"
+        "Your task:\n"
+        "- If the user asks a question: answer it thoroughly using evidence from across the "
+        "whole video, not just the beginning.\n"
+        "- If the user asks for a summary: cover ALL major topics in the video, including "
+        "topics that appear later in the video.\n\n"
+        "Rules:\n"
+        "- Create one section per distinct topic area — use as many sections as the content "
+        "genuinely supports.\n"
+        "- Every section point must reference a specific chunk_id and timestamp.\n"
+        "- Highlights should capture the most important takeaways across the whole video.\n"
+        "- supporting_script text should preserve the speaker's phrasing as closely as possible.\n"
+        "- Only use content from the transcript — do not hallucinate or add external information.\n"
+        "- Favour completeness and coverage over brevity.\n"
+    )
+
+    user = (
+        f'User request: "{user_prompt}"\n\n'
+        f"Complete transcript ({len(all_chunks)} chunks):\n{chunks_str}\n\n"
+        "Read the entire transcript above, then respond with JSON only."
     )
 
     return [

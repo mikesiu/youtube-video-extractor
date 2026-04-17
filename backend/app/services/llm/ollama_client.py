@@ -25,10 +25,13 @@ logger = logging.getLogger(__name__)
 class OllamaClient(LLMProvider):
     """LLMProvider that calls a local Ollama instance."""
 
-    def __init__(self, model: str, base_url: str, timeout: int = 120) -> None:
+    def __init__(
+        self, model: str, base_url: str, timeout: int = 120, num_ctx: int = 32768
+    ) -> None:
         self._model = model
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+        self._num_ctx = num_ctx
 
     def chat(
         self,
@@ -40,6 +43,7 @@ class OllamaClient(LLMProvider):
             "model": self._model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "stream": False,
+            "options": {"num_ctx": self._num_ctx},
         }
         if json_mode:
             payload["format"] = "json"
@@ -110,4 +114,5 @@ def get_llm_provider(model_key: str) -> LLMProvider:
         model=registry[model_key],
         base_url=settings.ollama_base_url,
         timeout=settings.ollama_request_timeout,
+        num_ctx=settings.ollama_num_ctx,
     )

@@ -140,44 +140,79 @@ def run_extraction_job(job_id: str) -> None:
         tracker.set_stage("analyzing_prompt")
         llm_provider = get_llm_provider(job.llm_model)
         extraction_svc = ExtractionService(llm_provider)
-        prompt_analysis = extraction_svc.analyze_prompt(job.user_prompt)
 
-        # --- Stage 10: retrieving_chunks ----------------------------------
-        # Use retrieval_query (normalized prompt + BM25 keyword tail) for better recall.
-        # full_detail uses a higher top_k so more candidates reach classification.
-        tracker.set_stage("retrieving_chunks")
-        retrieval_query = prompt_analysis.retrieval_query or job.user_prompt
-        retrieved = _retrieve_chunks(
-            db, transcript.id, retrieval_query, settings, job.output_mode
-        )
+        if job.output_mode == "full_transcript":
+            # full_transcript mode: skip BM25 retrieval and per-chunk classification.
+            # Load every chunk in timestamp order and send the whole transcript to the LLM.
+            tracker.set_stage("retrieving_chunks")
+            all_orm_chunks = repo.get_chunks(transcript.id)
 
-        # --- Stage 11: classifying_chunks ---------------------------------
-        # output_mode is forwarded so full_detail uses inclusive classification,
-        # allowing more chunks to reach the extraction step.
-        tracker.set_stage("classifying_chunks")
-        classification_svc = ClassificationService(llm_provider)
-        all_classifications = classification_svc.classify_chunks(
-            job.user_prompt,
-            prompt_analysis.targets,
-            retrieved,
-            normalized_prompt=prompt_analysis.normalized_prompt or None,
-            output_mode=job.output_mode,
-        )
-        _persist_chunk_labels(db, job.id, all_classifications)
-        relevant = classification_svc.filter_relevant_chunks(all_classifications)
+            tracker.set_stage("classifying_chunks")
+            # No LLM classification — treat all chunks as directly relevant.
+            relevant = _all_chunks_as_classified(all_orm_chunks)
 
-        # --- Stage 12: generating_result ----------------------------------
-        # Use normalized_prompt internally; section_hints guide output structure.
-        # job.user_prompt is preserved separately for display in the result envelope.
-        tracker.set_stage("generating_result")
-        extraction_result = extraction_svc.extract(
-            prompt_analysis.normalized_prompt or job.user_prompt,
-            prompt_analysis.targets,
-            relevant,
-            section_hints=prompt_analysis.section_hints,
-            highlight_hints=prompt_analysis.highlight_hints,
-            output_mode=job.output_mode,
-        )
+            tracker.set_stage("generating_result")
+            extraction_result = extraction_svc.extract_full_transcript(
+                job.user_prompt,
+                relevant,
+                output_language=job.translation_target or "",
+                max_context_tokens=settings.ollama_num_ctx,
+            )
+
+            if not extraction_result.sections and relevant:
+                logger.info(
+                    "job=%s  full_transcript extraction returned no sections — "
+                    "applying chunk-based fallback",
+                    job.id,
+                )
+                fallback_sections = generate_fallback_sections(relevant)
+                extraction_result = ExtractionResult(
+                    highlights=extraction_result.highlights,
+                    sections=[s.model_dump() for s in fallback_sections],
+                    raw_llm_output=extraction_result.raw_llm_output,
+                )
+
+        else:
+            prompt_analysis = extraction_svc.analyze_prompt(job.user_prompt)
+
+            # --- Stage 10: retrieving_chunks ------------------------------
+            # Use retrieval_query (normalized prompt + BM25 keyword tail) for better recall.
+            # full_detail uses a higher top_k so more candidates reach classification.
+            tracker.set_stage("retrieving_chunks")
+            retrieval_query = prompt_analysis.retrieval_query or job.user_prompt
+            retrieved = _retrieve_chunks(
+                db, transcript.id, retrieval_query, settings, job.output_mode
+            )
+
+            # --- Stage 11: classifying_chunks -----------------------------
+            # output_mode is forwarded so full_detail uses inclusive classification,
+            # allowing more chunks to reach the extraction step.
+            tracker.set_stage("classifying_chunks")
+            classification_svc = ClassificationService(llm_provider)
+            all_classifications = classification_svc.classify_chunks(
+                job.user_prompt,
+                prompt_analysis.targets,
+                retrieved,
+                normalized_prompt=prompt_analysis.normalized_prompt or None,
+                output_mode=job.output_mode,
+                output_language=job.translation_target or "",
+            )
+            _persist_chunk_labels(db, job.id, all_classifications)
+            relevant = classification_svc.filter_relevant_chunks(all_classifications)
+
+            # --- Stage 12: generating_result ------------------------------
+            # Use normalized_prompt internally; section_hints guide output structure.
+            # job.user_prompt is preserved separately for display in the result envelope.
+            tracker.set_stage("generating_result")
+            extraction_result = extraction_svc.extract(
+                prompt_analysis.normalized_prompt or job.user_prompt,
+                prompt_analysis.targets,
+                relevant,
+                section_hints=prompt_analysis.section_hints,
+                highlight_hints=prompt_analysis.highlight_hints,
+                output_mode=job.output_mode,
+                output_language=job.translation_target or "",
+            )
 
         # --- full_detail section fallback -----------------------------------
         # In full_detail mode the LLM is only asked to produce sections (not
@@ -557,3 +592,33 @@ def _persist_final_result(
         sections_json=json.dumps(sections),
         result_json=json.dumps(result_envelope),
     )
+
+
+# ---------------------------------------------------------------------------
+# full_transcript helpers
+# ---------------------------------------------------------------------------
+
+
+def _all_chunks_as_classified(
+    orm_chunks: list,
+) -> list[ChunkClassification]:
+    """Convert ORM chunk rows to ChunkClassification without LLM calls.
+
+    Used in full_transcript mode where every chunk is treated as relevant
+    and classification is skipped entirely.
+    """
+    return [
+        ChunkClassification(
+            chunk_db_id=c.id,
+            chunk_logical_id=c.chunk_id,
+            start_seconds=float(c.start_seconds),
+            end_seconds=float(c.end_seconds),
+            text=c.text or "",
+            translated_text=c.translated_text,
+            label="directly_relevant",
+            confidence=1.0,
+            matched_targets=[],
+            reasons=[],
+        )
+        for c in orm_chunks
+    ]

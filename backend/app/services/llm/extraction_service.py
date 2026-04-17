@@ -27,7 +27,11 @@ from .intent_rules import (
     preferred_highlight_hints,
     preferred_section_hints,
 )
-from .prompt_templates import build_extraction_messages, build_prompt_analysis_messages
+from .prompt_templates import (
+    build_extraction_messages,
+    build_full_transcript_messages,
+    build_prompt_analysis_messages,
+)
 from .types import ChunkClassification, ExtractionResult, PromptAnalysis
 
 logger = logging.getLogger(__name__)
@@ -118,6 +122,37 @@ class ExtractionService:
             highlight_hints=highlight_hints,
         )
 
+    def _rescue_reformat(self, raw_output: str, parsed: dict) -> dict | None:
+        """One-shot retry asking the LLM to reformat its own output into the required schema.
+
+        Called when the model returns valid JSON but with wrong top-level keys.
+        Returns the reformatted dict on success, or None if the retry also fails.
+        """
+        from .base import LLMMessage
+        messages = [
+            LLMMessage(
+                role="system",
+                content=(
+                    'You will receive a JSON object. Reformat it into exactly this structure:\n'
+                    '{"highlights": [...], "sections": [...]}\n'
+                    'highlights items: {"title": str, "timestamp": str, "summary": str, "chunk_ids": [str]}\n'
+                    'sections items: {"title": str, "points": [{"timestamp": str, "detail": str}], '
+                    '"supporting_script": [{"chunk_id": str, "timestamp_start": str, "timestamp_end": str, "text": str}]}\n'
+                    'Preserve all content. Output ONLY valid JSON, no prose.'
+                ),
+            ),
+            LLMMessage(role="user", content=raw_output),
+        ]
+        try:
+            resp = self._provider.chat(messages, json_mode=True)
+            if resp.parsed and _REQUIRED_EXTRACTION_KEYS <= resp.parsed.keys():
+                logger.info("ExtractionService._rescue_reformat: rescue succeeded")
+                return resp.parsed
+            logger.warning("ExtractionService._rescue_reformat: rescue response still missing keys")
+        except Exception as exc:
+            logger.warning("ExtractionService._rescue_reformat: rescue call failed — %s", exc)
+        return None
+
     def extract(
         self,
         user_prompt: str,
@@ -126,6 +161,7 @@ class ExtractionService:
         section_hints: tuple[str, ...] = (),
         highlight_hints: tuple[str, ...] = (),
         output_mode: str = "highlights_first",
+        output_language: str = "",
     ) -> ExtractionResult:
         """Generate highlights and sections from relevant transcript chunks.
 
@@ -169,6 +205,7 @@ class ExtractionService:
             section_hints=section_hints,
             highlight_hints=highlight_hints,
             output_mode=output_mode,
+            output_language=output_language,
         )
         response = self._provider.chat(messages, json_mode=True)
 
@@ -183,9 +220,10 @@ class ExtractionService:
         missing = _REQUIRED_EXTRACTION_KEYS - parsed.keys()
         if missing:
             logger.warning(
-                "ExtractionService.extract: missing top-level keys %s in extraction response",
+                "ExtractionService.extract: missing top-level keys %s — attempting rescue reformat",
                 sorted(missing),
             )
+            parsed = self._rescue_reformat(response.content, parsed) or parsed
 
         result = ExtractionResult(
             highlights=list(parsed.get("highlights") or []),
@@ -193,6 +231,7 @@ class ExtractionService:
             raw_llm_output=response.content,
         )
         if not result.highlights and not result.sections:
+
             logger.warning(
                 "ExtractionService.extract: LLM returned no content "
                 "(output_mode=%r, chunks=%d) — raw: %.300r",
@@ -202,10 +241,121 @@ class ExtractionService:
             )
         return result
 
+    def extract_full_transcript(
+        self,
+        user_prompt: str,
+        all_chunks: list[ChunkClassification],
+        output_language: str = "",
+        max_context_tokens: int = 32768,
+    ) -> ExtractionResult:
+        """Generate highlights and sections from the COMPLETE video transcript.
+
+        Unlike extract(), this method sends every chunk to the LLM in one call
+        without any prior BM25 retrieval or per-chunk classification.  This
+        gives the LLM a full picture of the video and produces more coherent,
+        comprehensive output for broad summaries and open-ended Q&A.
+
+        A context guard truncates chunks from the end if the estimated token
+        count would exceed 80% of max_context_tokens, logging a warning so
+        the user knows content was dropped.
+
+        Args:
+            user_prompt: The original user prompt.
+            all_chunks: Every transcript chunk in start_seconds order.
+            output_language: BCP-47 output language (e.g. "zh-TW").
+            max_context_tokens: Safety limit — truncate if estimated tokens exceed 80%.
+
+        Returns:
+            ExtractionResult with highlights, sections, and raw output.
+        """
+        if not all_chunks:
+            logger.warning(
+                "ExtractionService.extract_full_transcript: received zero chunks — "
+                "returning empty result"
+            )
+            return ExtractionResult(highlights=[], sections=[], raw_llm_output="")
+
+        # Context guard: estimate tokens (chars / 4) and truncate if needed.
+        token_budget = int(max_context_tokens * 0.80)
+        safe_chunks = _truncate_to_token_budget(all_chunks, token_budget)
+        if len(safe_chunks) < len(all_chunks):
+            logger.warning(
+                "ExtractionService.extract_full_transcript: transcript too large for "
+                "context window — truncated from %d to %d chunks (budget=%d tokens)",
+                len(all_chunks),
+                len(safe_chunks),
+                token_budget,
+            )
+
+        chunk_dicts = [
+            {
+                "chunk_id": c.chunk_logical_id,
+                "text": c.text,
+                "timestamp_start": seconds_to_timecode(c.start_seconds),
+                "timestamp_end": seconds_to_timecode(c.end_seconds),
+            }
+            for c in safe_chunks
+        ]
+
+        messages = build_full_transcript_messages(
+            user_prompt,
+            chunk_dicts,
+            output_language=output_language,
+        )
+        response = self._provider.chat(messages, json_mode=True)
+
+        if response.parsed is None:
+            logger.warning(
+                "ExtractionService.extract_full_transcript: unparseable response — "
+                "raw_llm_output preserved, returning empty result"
+            )
+            return ExtractionResult(highlights=[], sections=[], raw_llm_output=response.content)
+
+        parsed = response.parsed
+        missing = _REQUIRED_EXTRACTION_KEYS - parsed.keys()
+        if missing:
+            logger.warning(
+                "ExtractionService.extract_full_transcript: missing keys %s — "
+                "attempting rescue reformat",
+                sorted(missing),
+            )
+            parsed = self._rescue_reformat(response.content, parsed) or parsed
+
+        result = ExtractionResult(
+            highlights=list(parsed.get("highlights") or []),
+            sections=list(parsed.get("sections") or []),
+            raw_llm_output=response.content,
+        )
+        if not result.highlights and not result.sections:
+            logger.warning(
+                "ExtractionService.extract_full_transcript: LLM returned no content "
+                "(chunks=%d) — raw: %.300r",
+                len(safe_chunks),
+                response.content,
+            )
+        return result
+
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _truncate_to_token_budget(
+    chunks: list[ChunkClassification],
+    token_budget: int,
+) -> list[ChunkClassification]:
+    """Return the longest prefix of chunks that fits within token_budget.
+
+    Estimates tokens as total_chars // 4.  Chunks are kept in order so the
+    beginning of the video is always included when truncation is needed.
+    """
+    total = 0
+    for i, chunk in enumerate(chunks):
+        total += len(chunk.text) // 4
+        if total > token_budget:
+            return chunks[:i]
+    return chunks
 
 
 def _fallback_analysis(

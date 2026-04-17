@@ -49,6 +49,7 @@ class ClassificationService:
         chunks: list[RetrievalResult],
         normalized_prompt: str | None = None,
         output_mode: str = "highlights_first",
+        output_language: str = "",
     ) -> list[ChunkClassification]:
         """Classify every chunk and return the full result list.
 
@@ -72,7 +73,10 @@ class ClassificationService:
         effective_prompt = normalized_prompt or user_prompt
         results: list[ChunkClassification] = []
         for chunk in chunks:
-            results.append(self._classify_one(effective_prompt, targets, chunk, output_mode=output_mode))
+            results.append(self._classify_one(
+                effective_prompt, targets, chunk,
+                output_mode=output_mode, output_language=output_language,
+            ))
         return results
 
     def filter_relevant_chunks(
@@ -99,6 +103,7 @@ class ClassificationService:
         targets: list[str],
         chunk: RetrievalResult,
         output_mode: str = "highlights_first",
+        output_language: str = "",
     ) -> ChunkClassification:
         ts_start = seconds_to_timecode(chunk.start_seconds)
         ts_end = seconds_to_timecode(chunk.end_seconds)
@@ -111,6 +116,7 @@ class ClassificationService:
             timestamp_start=ts_start,
             timestamp_end=ts_end,
             output_mode=output_mode,
+            output_language=output_language,
         )
 
         response = self._provider.chat(messages, json_mode=True)
