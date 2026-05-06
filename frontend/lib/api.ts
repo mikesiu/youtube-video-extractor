@@ -1,32 +1,18 @@
 import type {
-  ExtractionRequest,
-  ExtractionResponse,
-  JobStatusResponse,
-  ResultResponse,
+  TranscriptionJobStatus,
+  TranscriptResponse,
 } from "./types";
 
 const BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
+const DEFAULT_POLL_INTERVAL_MS = 1500;
 
-/**
- * Central fetch wrapper.
- *
- * On non-2xx responses it reads the body once, tries to parse it as JSON so it
- * can extract FastAPI's standard `{ "detail": "..." }` shape, and falls back
- * to the raw text (or the HTTP status line) when the body is not JSON or is
- * empty.  This prevents UnhandledRejection errors from HTML error pages or
- * empty 502/503 responses.
- */
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${BASE_URL}${path}`, init);
   } catch (err) {
-    // Network-level failure (offline, refused connection, etc.)
     throw new Error(
       err instanceof Error ? err.message : "Network error — is the backend running?"
     );
@@ -49,12 +35,11 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
             detail = text;
           }
         } catch {
-          // Body is not JSON — use raw text
           detail = text;
         }
       }
     } catch {
-      // Body unreadable — stick with HTTP status line
+      /* keep status line */
     }
     throw new Error(detail);
   }
@@ -62,27 +47,91 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-// ---------------------------------------------------------------------------
-// Public API functions
-// ---------------------------------------------------------------------------
+export interface TranscriptQueuedPayload {
+  transcript_job_id: string;
+  status: string;
+}
 
-/** Submit a new extraction job. Returns job_id and initial status. */
-export async function submitExtraction(
-  req: ExtractionRequest
-): Promise<ExtractionResponse> {
-  return apiFetch<ExtractionResponse>("/api/videos/extract", {
+export async function submitTranscription(payload: {
+  youtube_url: string;
+}): Promise<TranscriptQueuedPayload> {
+  return apiFetch<TranscriptQueuedPayload>("/api/transcripts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
+    body: JSON.stringify(payload),
   });
 }
 
-/** Poll current status of a job. Call repeatedly until status is completed or failed. */
-export async function pollJob(jobId: string): Promise<JobStatusResponse> {
-  return apiFetch<JobStatusResponse>(`/api/jobs/${jobId}`);
+export async function pollTranscriptionStatus(
+  jobId: string
+): Promise<TranscriptionJobStatus> {
+  return apiFetch<TranscriptionJobStatus>(
+    `/api/transcripts/${jobId}/status`
+  );
 }
 
-/** Fetch the final result for a completed job. */
-export async function fetchResult(jobId: string): Promise<ResultResponse> {
-  return apiFetch<ResultResponse>(`/api/results/${jobId}`);
+export async function fetchTranscript(
+  jobId: string
+): Promise<TranscriptResponse> {
+  return apiFetch<TranscriptResponse>(`/api/transcripts/${jobId}`);
+}
+
+/**
+ * Polls until `ready` or `failed`, or until `shouldStop()` returns true.
+ * Uses recursive `setTimeout` between polls (M2 contract).
+ */
+export function startTranscriptionPoll(options: {
+  jobId: string;
+  onStatus: (status: TranscriptionJobStatus) => void;
+  onReady: () => void;
+  onFailed: (message: string) => void;
+  onPollError: (err: Error) => void;
+  intervalMs?: number;
+  shouldStop?: () => boolean;
+}): { cancel: () => void } {
+  const {
+    jobId,
+    onStatus,
+    onReady,
+    onFailed,
+    onPollError,
+    intervalMs = DEFAULT_POLL_INTERVAL_MS,
+    shouldStop,
+  } = options;
+
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  let cancelled = false;
+
+  const cancel = () => {
+    cancelled = true;
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  };
+
+  const scheduleNext = () => {
+    if (cancelled || shouldStop?.()) return;
+    timeoutId = setTimeout(tick, intervalMs);
+  };
+
+  const tick = async () => {
+    if (cancelled || shouldStop?.()) return;
+    try {
+      const status = await pollTranscriptionStatus(jobId);
+      onStatus(status);
+      if (status.status === "ready") {
+        onReady();
+        return;
+      }
+      if (status.status === "failed") {
+        onFailed(status.error_message ?? "Transcription failed");
+        return;
+      }
+    } catch (err) {
+      onPollError(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+    scheduleNext();
+  };
+
+  tick();
+  return { cancel };
 }
