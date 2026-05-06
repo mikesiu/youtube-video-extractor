@@ -1,0 +1,66 @@
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+def test_summarize_missing_api_key():
+    with patch(
+        "app.api.routes_summarize.summarize_transcript",
+    ) as mock_sum:
+        from app.services.llm_v2.exceptions import MissingApiKeyError
+
+        mock_sum.side_effect = MissingApiKeyError()
+        client = TestClient(app)
+        r = client.post(
+            "/api/transcripts/t1/summarize",
+            json={"model_id": "openai/gpt-4o-mini"},
+        )
+        assert r.status_code == 400
+        assert r.json()["detail"] == "missing_api_key"
+
+
+def test_summarize_transcript_not_found():
+    with patch(
+        "app.api.routes_summarize.summarize_transcript",
+    ) as mock_sum:
+        from app.services.summarization.errors import TranscriptNotFoundError
+
+        mock_sum.side_effect = TranscriptNotFoundError()
+        client = TestClient(app)
+        r = client.post(
+            "/api/transcripts/missing/summarize",
+            json={"model_id": "qwen2.5-7b-instruct"},
+        )
+        assert r.status_code == 404
+
+
+@patch("app.api.routes_summarize.summarize_transcript")
+def test_summarize_success(mock_sum):
+    from app.services.summarization.summarize_service import SummarizeOutcome
+
+    mock_sum.return_value = SummarizeOutcome(
+        summary_id="sid",
+        content="# Hi",
+        model_id="qwen2.5-7b-instruct",
+        cached=False,
+        is_truncated=True,
+    )
+    client = TestClient(app)
+    r = client.post(
+        "/api/transcripts/t1/summarize",
+        json={"model_id": "qwen2.5-7b-instruct"},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["summary_id"] == "sid"
+    assert data["content"] == "# Hi"
+    assert data["cached"] is False
+    assert data["is_truncated"] is True
+
+
+def test_get_summary_not_found():
+    client = TestClient(app)
+    r = client.get("/api/summaries/nonexistent-id")
+    assert r.status_code == 404

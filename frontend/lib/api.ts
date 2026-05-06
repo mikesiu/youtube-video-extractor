@@ -1,4 +1,6 @@
 import type {
+  ModelListPayload,
+  SummarizeResponsePayload,
   TranscriptionJobStatus,
   TranscriptResponse,
 } from "./types";
@@ -74,6 +76,31 @@ export async function fetchTranscript(
   jobId: string
 ): Promise<TranscriptResponse> {
   return apiFetch<TranscriptResponse>(`/api/transcripts/${jobId}`);
+}
+
+export async function fetchModels(): Promise<ModelListPayload> {
+  return apiFetch<ModelListPayload>("/api/models");
+}
+
+export async function requestSummary(payload: {
+  transcriptId: string;
+  modelId: string;
+  openaiApiKey?: string | null;
+}): Promise<SummarizeResponsePayload> {
+  const body: { model_id: string; openai_api_key?: string | null } = {
+    model_id: payload.modelId,
+  };
+  if (payload.openaiApiKey?.trim()) {
+    body.openai_api_key = payload.openaiApiKey.trim();
+  }
+  return apiFetch<SummarizeResponsePayload>(
+    `/api/transcripts/${encodeURIComponent(payload.transcriptId)}/summarize`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  );
 }
 
 /**

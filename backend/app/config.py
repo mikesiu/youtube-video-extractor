@@ -15,7 +15,27 @@ class Settings(BaseSettings):
     ollama_qwen_model: str = "qwen2.5:7b-instruct"
     ollama_llama_model: str = "llama3.1:8b-instruct"
     ollama_request_timeout: int = 120
+    ollama_num_ctx: int = 32768
     default_llm_model: str = "qwen2.5-7b-instruct"
+
+    openai_api_base: str = "https://api.openai.com/v1"
+    openai_gpt4o_mini_model: str = "gpt-4o-mini"
+    openai_gpt4o_model: str = "gpt-4o"
+    openai_gpt41_mini_model: str = "gpt-4.1-mini"
+    openai_max_context_tokens: int = 128000
+
+    summarize_prompt_version: str = "1"
+    summarize_system_prompt: str = (
+        "You are a careful assistant that reads a transcript of a video and writes "
+        "a comprehensive summary. Cover every distinct topic, claim, and example in "
+        "the transcript. Preserve the speaker's order. Cite timestamps in "
+        "`[hh:mm:ss]` form. Do not invent information not present in the transcript. "
+        "If sections of the transcript are unclear, say so explicitly."
+    )
+    summarize_temperature: float = 0.3
+    summarize_max_output_tokens: int = 4096
+    summarize_token_safety_margin: int = 2048
+    llm_completion_timeout: int = 600
 
     audio_cache_dir: str = "./audio_cache"
 
@@ -30,10 +50,22 @@ class Settings(BaseSettings):
 
     model_config = {"env_file": ".env"}
 
+    def ollama_logical_models(self) -> list[str]:
+        return ["qwen2.5-7b-instruct", "llama3.1-8b-instruct"]
+
+    def openai_logical_models(self) -> list[str]:
+        return [
+            "openai/gpt-4o-mini",
+            "openai/gpt-4o",
+            "openai/gpt-4.1-mini",
+        ]
+
+    def all_llm_model_ids(self) -> list[str]:
+        return self.ollama_logical_models() + self.openai_logical_models()
+
     def apply_rocm_env(self) -> None:
         if self.hip_visible_devices:
             os.environ["HIP_VISIBLE_DEVICES"] = self.hip_visible_devices
-        # ROCm uses the CUDA API surface in PyTorch; device stays "cuda".
         if self.whisperx_device == "cuda" and os.environ.get("HSA_OVERRIDE_GFX_VERSION"):
             pass
 

@@ -41,3 +41,16 @@ export interface VideoMeta {
   duration_seconds?: number | null;
   thumbnail_url?: string | null;
 }
+
+export interface ModelListPayload {
+  asr: string[];
+  llm: string[];
+}
+
+export interface SummarizeResponsePayload {
+  summary_id: string;
+  content: string;
+  model_id: string;
+  cached: boolean;
+  is_truncated: boolean;
+}

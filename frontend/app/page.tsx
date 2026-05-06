@@ -2,16 +2,26 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import JobProgressPanel from "@/components/JobProgressPanel";
+import ModelPicker from "@/components/ModelPicker";
 import ScriptViewer from "@/components/ScriptViewer";
+import SummaryPanel from "@/components/SummaryPanel";
 import VideoMetadataCard from "@/components/VideoMetadataCard";
 import {
+  fetchModels,
   fetchTranscript,
+  requestSummary,
   startTranscriptionPoll,
   submitTranscription,
 } from "@/lib/api";
 import type { TranscriptionJobStatus, TranscriptResponse } from "@/lib/types";
 
 type Phase = "idle" | "submitting" | "polling" | "ready" | "error";
+
+function pickDefaultLocalModel(models: string[]): string {
+  const local = models.filter((id) => !id.startsWith("openai/"));
+  const preferred = local.find((id) => id.includes("qwen"));
+  return preferred ?? local[0] ?? models[0] ?? "";
+}
 
 export default function Home() {
   const [url, setUrl] = useState("");
@@ -24,6 +34,41 @@ export default function Home() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const cancelPollRef = useRef<(() => void) | null>(null);
 
+  const [llmModels, setLlmModels] = useState<string[]>([]);
+  const [modelId, setModelId] = useState("");
+  const [openaiKey, setOpenaiKey] = useState("");
+  const [summaryMarkdown, setSummaryMarkdown] = useState<string | null>(null);
+  const [summaryTruncated, setSummaryTruncated] = useState(false);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summarizeError, setSummarizeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchModels()
+      .then((m) => {
+        if (cancelled) return;
+        setLlmModels(m.llm);
+        setModelId((prev) =>
+          prev && m.llm.includes(prev) ? prev : pickDefaultLocalModel(m.llm)
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLlmModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const clearAnalysis = useCallback(() => {
+    setSummaryMarkdown(null);
+    setSummaryTruncated(false);
+    setSummarizeError(null);
+    setOpenaiKey("");
+    setSummaryLoading(false);
+  }, []);
+
   const reset = useCallback(() => {
     cancelPollRef.current?.();
     cancelPollRef.current = null;
@@ -32,7 +77,13 @@ export default function Home() {
     setPollStatus(null);
     setTranscript(null);
     setErrorMessage(null);
-  }, []);
+    clearAnalysis();
+    setModelId((prev) =>
+      prev && llmModels.includes(prev)
+        ? prev
+        : pickDefaultLocalModel(llmModels)
+    );
+  }, [clearAnalysis, llmModels]);
 
   const onSubmit = useCallback(
     async (e: React.FormEvent) => {
@@ -45,6 +96,7 @@ export default function Home() {
       setErrorMessage(null);
       setTranscript(null);
       setPollStatus(null);
+      clearAnalysis();
       setPhase("submitting");
 
       try {
@@ -58,7 +110,7 @@ export default function Home() {
         );
       }
     },
-    [url]
+    [url, clearAnalysis]
   );
 
   useEffect(() => {
@@ -73,6 +125,7 @@ export default function Home() {
             const tr = await fetchTranscript(jobId);
             setTranscript(tr);
             setPhase("ready");
+            clearAnalysis();
           } catch (err) {
             setPhase("error");
             setErrorMessage(
@@ -98,9 +151,33 @@ export default function Home() {
       cancel();
       cancelPollRef.current = null;
     };
-  }, [phase, jobId]);
+  }, [phase, jobId, clearAnalysis]);
+
+  const onSummarize = useCallback(async () => {
+    if (!transcript || !modelId) return;
+    setSummarizeError(null);
+    setSummaryLoading(true);
+    try {
+      const res = await requestSummary({
+        transcriptId: transcript.transcript_id,
+        modelId,
+        openaiApiKey: modelId.startsWith("openai/") ? openaiKey : null,
+      });
+      setSummaryMarkdown(res.content);
+      setSummaryTruncated(res.is_truncated);
+    } catch (err) {
+      setSummarizeError(
+        err instanceof Error ? err.message : "Summarization failed"
+      );
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, [transcript, modelId, openaiKey]);
 
   const busy = phase === "submitting" || phase === "polling";
+  const needsOpenAiKey = modelId.startsWith("openai/");
+  const canSummarize =
+    Boolean(transcript && modelId && (!needsOpenAiKey || openaiKey.trim()));
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-10">
@@ -170,6 +247,94 @@ export default function Home() {
             videoChannel={transcript.video.channel ?? undefined}
             source={transcript.source}
           />
+
+          <section
+            className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-5 dark:border-zinc-700 dark:bg-zinc-900/40"
+            aria-labelledby="analysis-heading"
+          >
+            <h2
+              id="analysis-heading"
+              className="text-lg font-semibold text-zinc-900 dark:text-zinc-100"
+            >
+              Analysis
+            </h2>
+            <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+              Summarize this transcript with a local Ollama model (default) or
+              your own OpenAI API key. The key stays in the browser until you
+              send this request — it is not stored on the server.
+            </p>
+
+            {llmModels.length > 0 ? (
+              <div className="mt-4">
+                <ModelPicker
+                  models={llmModels}
+                  value={modelId}
+                  onChange={setModelId}
+                  disabled={summaryLoading}
+                />
+              </div>
+            ) : (
+              <p className="mt-4 text-sm text-amber-800 dark:text-amber-200">
+                Could not load models. Is the backend running?
+              </p>
+            )}
+
+            {needsOpenAiKey ? (
+              <div className="mt-4">
+                <label
+                  htmlFor="openai-key"
+                  className="block text-sm font-medium text-zinc-800 dark:text-zinc-200"
+                >
+                  OpenAI API key
+                </label>
+                <input
+                  id="openai-key"
+                  type="password"
+                  name="openai_api_key"
+                  autoComplete="off"
+                  value={openaiKey}
+                  onChange={(e) => setOpenaiKey(e.target.value)}
+                  disabled={summaryLoading}
+                  placeholder="sk-…"
+                  className="mt-1 w-full max-w-md rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+            ) : null}
+
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void onSummarize()}
+                disabled={!canSummarize || summaryLoading || !llmModels.length}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {summaryLoading ? "Summarizing…" : "Summarize video"}
+              </button>
+              {summaryMarkdown && !summaryLoading ? (
+                <span className="text-xs text-zinc-500">
+                  Tip: same model + transcript hits the server cache for instant
+                  repeat.
+                </span>
+              ) : null}
+            </div>
+
+            {summarizeError ? (
+              <div
+                className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+                role="alert"
+              >
+                {summarizeError}
+              </div>
+            ) : null}
+
+            {summaryMarkdown ? (
+              <SummaryPanel
+                content={summaryMarkdown}
+                isTruncated={summaryTruncated}
+              />
+            ) : null}
+          </section>
+
           <button
             type="button"
             onClick={reset}

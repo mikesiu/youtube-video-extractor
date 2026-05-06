@@ -38,12 +38,16 @@ class OllamaClient(LLMProvider):
         messages: list[LLMMessage],
         *,
         json_mode: bool = False,
+        temperature: float | None = None,
     ) -> LLMResponse:
+        opts: dict = {"num_ctx": self._num_ctx}
+        if temperature is not None:
+            opts["temperature"] = temperature
         payload: dict = {
             "model": self._model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "stream": False,
-            "options": {"num_ctx": self._num_ctx},
+            "options": opts,
         }
         if json_mode:
             payload["format"] = "json"
@@ -85,7 +89,7 @@ class OllamaClient(LLMProvider):
 # ---------------------------------------------------------------------------
 
 
-def get_llm_provider(model_key: str) -> LLMProvider:
+def get_llm_provider(model_key: str, *, timeout: int | None = None) -> LLMProvider:
     """Return a configured LLMProvider for the given logical model key.
 
     Args:
@@ -113,6 +117,6 @@ def get_llm_provider(model_key: str) -> LLMProvider:
     return OllamaClient(
         model=registry[model_key],
         base_url=settings.ollama_base_url,
-        timeout=settings.ollama_request_timeout,
+        timeout=timeout if timeout is not None else settings.ollama_request_timeout,
         num_ctx=settings.ollama_num_ctx,
     )

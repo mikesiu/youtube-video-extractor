@@ -51,9 +51,23 @@ class TranscriptDetailResponse(BaseModel):
     segments: List[TranscriptSegmentOut]
 
 
-class SummaryOut(BaseModel):
-    """Placeholder for M3 cache responses."""
+class SummarizeRequest(BaseModel):
+    model_id: str = Field(..., min_length=1)
+    openai_api_key: Optional[str] = None
 
+
+class SummarizeResponse(BaseModel):
+    summary_id: str
+    content: str
+    model_id: str
+    cached: bool
+    is_truncated: bool
+
+
+class SummaryDetailResponse(BaseModel):
     content: str
     model_id: str
     created_at: datetime
+    is_truncated: bool
+
+    model_config = {"from_attributes": True}

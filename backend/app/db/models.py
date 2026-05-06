@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import relationship
 
 from .session import Base
@@ -62,6 +62,7 @@ class Transcript(Base):
 
     video = relationship("Video", back_populates="transcripts")
     segments = relationship("TranscriptSegment", back_populates="transcript")
+    summaries = relationship("Summary", back_populates="transcript")
 
 
 class TranscriptSegment(Base):
@@ -77,3 +78,18 @@ class TranscriptSegment(Base):
     source_label = Column(String, nullable=True)
 
     transcript = relationship("Transcript", back_populates="segments")
+
+
+class Summary(Base):
+    __tablename__ = "summaries"
+
+    id = Column(String, primary_key=True, default=_new_id)
+    transcript_id = Column(String, ForeignKey("transcripts.id"), nullable=False)
+    model_id = Column(String, nullable=False)
+    prompt_version = Column(String, nullable=False)
+    is_truncated = Column(Boolean, nullable=False, default=False)
+    content = Column(Text, nullable=False)
+    token_usage_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    transcript = relationship("Transcript", back_populates="summaries")
