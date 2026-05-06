@@ -6,11 +6,10 @@ from sqlalchemy.orm import Session
 from .models import Job
 
 
-def create_job(db: Session, video_pk: str, user_prompt: str, **kwargs) -> Job:
+def create_job(db: Session, video_pk: str, **kwargs) -> Job:
     job = Job(
         id=str(uuid.uuid4()),
         video_id=video_pk,
-        user_prompt=user_prompt,
         status="pending",
         **kwargs,
     )

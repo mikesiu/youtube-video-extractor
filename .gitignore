@@ -9,6 +9,8 @@ frontend/node_modules/
 frontend/.next/
 backend/.pytest_cache/
 backend/__pycache__/
+backend/app.db
+/app.db
 data/
 artifacts/
 downloads/
@@ -17,4 +19,7 @@ downloads/
 *.wav
 *.m4a
 *.json
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/tsconfig.json
 .DS_Store

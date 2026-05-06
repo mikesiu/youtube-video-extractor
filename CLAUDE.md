@@ -4,18 +4,15 @@
 This is a local-first monorepo app called `youtube-video-extractor`.
 
 Goal:
-Build a web app that accepts a YouTube URL and a user prompt, then extracts only the information relevant to the prompt from the video.
-
-This is NOT a generic summarizer.
+Build a web app that accepts a YouTube URL, transcribes the video (using YouTube captions when available, otherwise WhisperX with VAD), displays the timestamped transcript, and lets the user request either a comprehensive summary or a bounded answer to a specific question over that transcript using a selectable LLM (local Ollama models or BYOK OpenAI). All output stays grounded in the transcript with `[hh:mm:ss]` timestamps preserved.
 
 The app must support:
 - YouTube captions when available
-- speech-to-text fallback with selectable ASR engines
-- optional translation
-- prompt-guided filtering of irrelevant content
-- highlight-first output
-- expandable detailed script with timestamps
-- selectable LLM backends
+- WhisperX speech-to-text fallback with Voice Activity Detection
+- timestamped transcript display
+- on-demand comprehensive summarization
+- bounded Q&A that refuses out-of-scope questions verbatim
+- selectable LLM backends (local Ollama and BYOK OpenAI)
 
 ## Tech stack
 Frontend:
@@ -39,12 +36,12 @@ Model and media tools:
 - Ollama for local LLM serving
 - yt-dlp
 - ffmpeg
-- faster-whisper
-- Dolphin ASR
+- whisperx (with VAD)
 
 LLM choices:
 - qwen2.5-7b-instruct
 - llama3.1-8b-instruct
+- OpenAI (BYOK: gpt-4o, gpt-4o-mini, gpt-4.1-mini)
 
 ## Source of truth
 Always read and follow:
@@ -56,10 +53,11 @@ If anything conflicts with assumptions, follow `docs/build-spec.md`.
 ## Architecture rules
 - Use provider-based design for ASR and LLM selection
 - Keep business logic out of route files
-- Use background jobs for transcription and extraction
-- Save intermediate artifacts and final results to the database
-- All outputs must be traceable back to transcript chunks and timestamps
+- Use background jobs for transcription
+- Summarization and Q&A are short request/response handlers (no job queue)
+- Save transcripts and summaries through the DB layer; Q&A is stateless
 - Build typed schemas for all request/response payloads
+- Frontend never stores the OpenAI API key; backend never logs or persists it
 - Make the MVP work locally first
 
 ## Coding standards
@@ -136,15 +134,14 @@ When frontend changes are made, verify at minimum:
 - Do not rewrite unrelated files
 - Do not add major dependencies without explaining why
 - Ask before making architecture-wide refactors
-- Preserve traceability to timestamps and transcript chunks
+- Preserve `[hh:mm:ss]` timestamps in all outputs
+- Never persist or log a user-supplied OpenAI API key
 
 ## Output behavior
-When implementing extraction:
-- do not collapse the full transcript into one generic summary
-- preserve timestamped evidence
-- use only relevant transcript chunks for final extraction
-- keep original and translated transcript separate
-- return structured JSON where required by spec
+- Summary covers the full transcript with `[hh:mm:ss]` timestamps preserved
+- Q&A answers only from the transcript and refuses out-of-scope questions verbatim with the sentinel sentence specified in `docs/build-spec.md`
+- All outputs preserve timestamps from the transcript
+- Return structured JSON where required by spec
 
 ## When unsure
 If requirements are unclear:

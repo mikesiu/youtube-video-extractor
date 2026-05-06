@@ -1,452 +1,480 @@
-You are building a local-first monorepo app called `youtube-video-extractor`.
+# youtube-video-extractor — Build Spec
 
-Goal:
-Build a web app that accepts a YouTube URL and a user prompt, then extracts only the information relevant to the prompt from the video. This is not a generic summarizer. It must support:
-- YouTube captions when available
-- speech-to-text fallback with selectable ASR engines
-- optional translation
-- prompt-guided filtering of irrelevant content
-- highlight-first output
-- expandable detailed script with timestamps
-- selectable LLM backends
+This is the source of truth for the project. If anything in `CLAUDE.md`, `README.md`, or the `.cursor/rules/` files conflicts with this document, this document wins.
 
-Tech stack:
+## Goal
+
+Build a local-first web app that:
+
+1. Accepts a YouTube URL.
+2. Produces a timestamped transcript using YouTube captions when available, otherwise WhisperX speech-to-text with VAD.
+3. Displays the full transcript with timestamps to the user.
+4. Lets the user request, on demand, either:
+   - a comprehensive summary of the transcript, or
+   - a bounded answer to a specific question over the transcript.
+5. Lets the user select the LLM that powers steps 4a and 4b — local Ollama models or BYOK OpenAI.
+
+Output is grounded in the transcript with `[hh:mm:ss]` timestamps preserved. Q&A refuses out-of-scope questions verbatim. The app is not a real-time transcription tool and is not a generic web summarizer.
+
+## Tech stack
+
 - Frontend: Next.js 14+, TypeScript, Tailwind, shadcn/ui
 - Backend: FastAPI, Python 3.11+, Pydantic, Uvicorn
-- Queue/cache: Redis
-- Jobs: RQ or Celery
+- Queue/cache: Redis + RQ for async transcription jobs
 - Database: SQLite for MVP
-- Local model serving: Ollama for LLMs
-- Audio/video tools: yt-dlp, ffmpeg
-- ASR engines:
-  - faster-whisper
-  - Dolphin ASR
-- LLM choices:
-  - Qwen2.5-7B-Instruct
-  - Llama-3.1-8B-Instruct
+- ASR: `whisperx` with Voice Activity Detection (VAD)
+- Local LLM serving: Ollama (`qwen2.5-7b-instruct`, `llama3.1-8b-instruct`)
+- Cloud LLM: OpenAI (BYOK; key supplied per request, never persisted)
+- Audio/video tools: `yt-dlp`, `ffmpeg`
+- GPU acceleration: AMD ROCm via PyTorch ROCm wheels under WSL/Ubuntu
 
-Architecture rules:
-- Use a provider-based design for ASR and LLM selection
-- Keep business logic out of route files
-- Use background jobs for transcription and extraction
-- Save intermediate artifacts and final results to the database
-- All outputs must be traceable back to transcript chunks and timestamps
-- Build typed schemas for all request/response payloads
-- Make the MVP work locally first
+## Architecture rules
 
-Monorepo structure:
-- frontend/
-- backend/
+- Routes only validate input, call services, and shape responses. Business logic lives in `backend/app/services/`.
+- Use background jobs for transcription. Summary and Q&A are short request/response handlers (no job queue).
+- Persist transcripts and summaries through the DB layer. Q&A is stateless.
+- Build typed schemas for every request and response.
+- Frontend never stores the OpenAI API key. Backend never logs or persists it.
+- Make the MVP work locally first.
 
-Create the project in this order.
+## High-level flow
 
-PHASE 1 — BACKEND SCAFFOLD
-1. Create backend FastAPI app structure:
-   - backend/app/main.py
-   - backend/app/config.py
-   - backend/app/dependencies.py
-   - backend/app/core/logging.py
-   - backend/app/core/exceptions.py
-   - backend/app/api/routes_health.py
-   - backend/app/api/routes_videos.py
-   - backend/app/api/routes_jobs.py
-   - backend/app/api/routes_results.py
-   - backend/app/api/routes_models.py
-   - backend/app/db/session.py
-   - backend/app/db/models.py
-   - backend/app/db/schemas.py
-   - backend/app/db/crud_videos.py
-   - backend/app/db/crud_jobs.py
-   - backend/app/db/crud_results.py
+```
+User submits youtube_url
+        |
+        v
+[M1] Transcription job (async, polled)
+   1. yt-dlp probes for captions
+      - if found, parse VTT to segments
+      - if not, yt-dlp downloads bestaudio
+                ffmpeg -> 16 kHz mono WAV
+                whisperx (VAD chunked, ROCm GPU) -> aligned segments
+   2. Segments persisted to DB
+   3. Job status -> ready
+        |
+        v
+[M2] Frontend ScriptViewer renders [hh:mm:ss] text rows
+        |
+        +--> [M3] User clicks "Summarize"
+        |       Backend loads segments, formats as [hh:mm:ss] text,
+        |       sends to selected LLM with strict comprehensive-summary system prompt,
+        |       persists to summaries table, returns markdown.
+        |
+        +--> [M4] User asks a question
+                Backend loads segments, formats as [hh:mm:ss] text,
+                sends to selected LLM with strict bounded-Q&A system prompt,
+                returns answer or the exact refusal sentence.
+                Stateless — not persisted by default.
+```
 
-2. Add SQLAlchemy models for:
-   - videos
-   - jobs
-   - transcripts
-   - transcript_segments
-   - transcript_chunks
-   - chunk_labels
-   - results
+## Milestones
 
-3. Add Pydantic request/response schemas for:
-   - extraction request
-   - job status response
-   - result response
-   - model list response
+The execution sequence is M0 → M1 → M2 → M3 → M4. Each milestone is its own propose / approve / implement / verify cycle per the workflow in `CLAUDE.md`.
 
-4. Implement routes:
-   - GET /api/health
-   - GET /api/models
-   - POST /api/videos/extract
-   - GET /api/jobs/{job_id}
-   - GET /api/results/{job_id}
+---
 
-5. Implement minimal working backend with placeholder services so endpoints run.
+### M0 — Preparation & teardown
 
-PHASE 2 — YOUTUBE INTAKE
-Create these services:
-- backend/app/services/youtube/url_parser.py
-- backend/app/services/youtube/metadata_service.py
-- backend/app/services/youtube/caption_service.py
-- backend/app/services/youtube/audio_download_service.py
+Goal: leave the repo in a "green build, empty stage" state — old extraction code removed, schema aligned with the new flow, ASR providers replaced — before any new transcription code is written. Pure debt clearance.
 
-Implement:
-1. URL parser:
-   - validate youtube.com and youtu.be URLs
-   - extract normalized video_id
+#### M0.1 — Doc alignment
 
-2. Metadata service:
-   - use yt-dlp first for MVP
-   - return title, channel, duration, thumbnail, publish date
+Edits to `CLAUDE.md`:
 
-3. Caption service:
-   - fetch transcript/captions if available
-   - normalize into segment list with start/end/text
+- Goal section rewritten to match this document's Goal.
+- Delete the line "This is NOT a generic summarizer."
+- Replace the "must support" feature list with: YouTube captions when available; WhisperX speech-to-text fallback with VAD; timestamped transcript display; on-demand comprehensive summarization; bounded Q&A that refuses out-of-scope questions verbatim; selectable LLM backends (local Ollama plus BYOK OpenAI).
+- Tech stack: replace `faster-whisper` and `Dolphin ASR` with `whisperx (with VAD)`. Append `OpenAI (BYOK: gpt-4o, gpt-4o-mini, gpt-4.1-mini)` to the LLM list.
+- Architecture rules: change "Use background jobs for transcription and extraction" to "Use background jobs for transcription".
+- Output behavior: replace the "do not collapse the full transcript… use only relevant transcript chunks for final extraction… keep original and translated transcript separate" block with: "Summary covers the full transcript with `[hh:mm:ss]` timestamps. Q&A answers only from the transcript and refuses out-of-scope questions verbatim. All outputs preserve timestamps."
 
-4. Audio download service:
-   - use yt-dlp to download bestaudio
-   - convert to wav 16k mono using ffmpeg
-   - cache by video_id
+Edits to `.cursor/rules/00-project-context.mdc`:
 
-PHASE 3 — ASR LAYER
-Create:
-- backend/app/services/asr/base.py
-- backend/app/services/asr/faster_whisper_service.py
-- backend/app/services/asr/dolphin_service.py
-- backend/app/services/asr/language_detection.py
-- backend/app/services/asr/transcript_normalizer.py
+- Replace `This app is prompt-guided extraction, not generic summarization.` with `This app produces full-transcript summaries and bounded Q&A grounded in the transcript with timestamps preserved.`
+- Update `Queue/cache defaults: Redis + RQ for async extraction/transcription jobs` to `Queue/cache defaults: Redis + RQ for async transcription jobs`.
 
-Implement a common provider interface:
-- transcribe(audio_path, language=None, task='transcribe'|'translate')
+Edits to `docs/codiing-standards.md`:
 
-Implement:
-1. faster-whisper provider
-2. Dolphin provider
-3. transcript normalizer that converts all transcript outputs into:
-   {
-     "segment_id": "...",
-     "start": float,
-     "end": float,
-     "text": "...",
-     "language": "...",
-     "speaker": null,
-     "source": "..."
-   }
+- Project-specific rules: drop "Do not implement generic summarization as the final behavior". Replace "Every result must be traceable to transcript chunks and timestamps" with "Every output preserves `[hh:mm:ss]` timestamps from the transcript". Drop "Keep original transcript and translated transcript separate" (translation is deferred).
 
-Add ASR registry:
-- faster_whisper
-- dolphin
+Edits to `README.md`:
 
-PHASE 4 — TRANSCRIPT PROCESSING
-Create:
-- backend/app/services/transcript/chunker.py
-- backend/app/services/transcript/merger.py
-- backend/app/services/transcript/aligner.py
-- backend/app/services/transcript/transcript_repository.py
-- backend/app/utils/timecode.py
-- backend/app/utils/text.py
-- backend/app/utils/file_paths.py
-- backend/app/utils/ffmpeg.py
+- API endpoint table replaced with the M1–M4 contracts in the API Contracts section below. Setup instructions left untouched in M0; M1 owns the WhisperX install steps.
 
-Implement:
-1. Segment merger
-2. Chunker that produces chunks of roughly 30–90 seconds or 400–1200 chars
-3. Parallel storage of:
-   - original transcript text
-   - translated text if applicable
-4. Utility to render hh:mm:ss timestamps
+#### M0.2 — Database & model cleanup
 
-PHASE 5 — LLM LAYER
-Create:
-- backend/app/services/llm/base.py
-- backend/app/services/llm/ollama_client.py
-- backend/app/services/llm/prompt_templates.py
-- backend/app/services/llm/classification_service.py
-- backend/app/services/llm/extraction_service.py
-- backend/app/services/llm/section_builder.py
-- backend/app/services/llm/answer_renderer.py
+- Delete `backend/app.db` (3 MB local-only artifact, no production data). Verify `.gitignore` excludes `app.db`.
+- `backend/app/db/models.py`:
+  - Drop columns from `Job`: `user_prompt`, `output_mode`, `noise_filter_level`, `show_evidence`, `preserve_original_transcript`, `translation_target`.
+  - Drop tables `chunk_labels`, `transcript_chunks`, `results`. Drop the corresponding `relationship(...)` declarations on `Job`, `Video`, and the now-deleted `TranscriptChunk`.
+  - Keep tables `videos`, `transcripts`, `transcript_segments`. Drop `transcripts.target_language` (translation deferred).
+- `backend/app/db/schemas.py`:
+  - Drop `ExtractionRequest.{prompt,output_mode,noise_filter_level,show_evidence,preserve_original_transcript,translation_target}` and the `HighlightItem`, `SectionItem`, `ResultResponse` models.
+  - This is a temporary stub state; M1 replaces this file's transcription-relevant types wholesale.
+- Delete `backend/app/db/crud_results.py`. Remove chunk-label helpers from `crud_jobs.py`.
 
-Implement LLM registry:
-- qwen2.5-7b-instruct
-- llama3.1-8b-instruct
+#### M0.3 — Service & route teardown
 
-Ollama model names should be configurable in config.
+Deleted with `git rm`:
 
-Prompting behavior:
-1. Prompt analyzer:
-   - infer exact extraction targets
-   - return structured JSON
-2. Chunk classifier:
-   - classify each chunk as directly_relevant, partially_relevant, filler, sponsor, intro_outro, unrelated
-   - identify which user targets it matches
-3. Final extractor:
-   - generate highlights
-   - generate detailed sections
-   - attach supporting script snippets
-   - must not behave like a generic summary model
+- `backend/app/services/llm/{classification_service,extraction_service,section_builder,intent_rules,answer_renderer,prompt_templates,types}.py`
+- `backend/app/services/retrieval/` entire directory
+- `backend/app/services/transcript/{aligner,merger,chunker,transcript_repository}.py`. The package `__init__.py` stays empty for now.
+- `backend/app/services/asr/faster_whisper_service.py`
+- `backend/app/services/asr/dolphin_service.py`
+- `backend/app/services/asr/registry.py`
+- `backend/app/services/asr/transcript_normalizer.py` (M1 reinstates a slimmed version if the new caption parser needs normalization)
+- `backend/app/services/asr/language_detection.py`
+- `backend/scripts/dolphin_runner.py` and `backend/scripts/smoke_test_asr.py`
+- `backend/app/api/routes_results.py` and the corresponding mount in `backend/app/main.py`
+- Tests for retired components: `tests/test_llm.py`, `tests/test_retrieval.py`, `tests/test_transcript_processing.py`, `tests/test_transcript_normalizer.py`
 
-All LLM outputs should be structured JSON.
+Refactored:
 
-PHASE 6 — RETRIEVAL LAYER
-Create:
-- backend/app/services/retrieval/keyword_retriever.py
-- backend/app/services/retrieval/embedding_retriever.py
-- backend/app/services/retrieval/reranker.py
+- `backend/app/services/jobs/worker_tasks.py` is gutted to a small placeholder that transitions any submitted job to `failed` with the message "transcription pipeline not yet implemented in this milestone". Prevents broken imports between M0 and M1.
+- `backend/app/api/routes_videos.py`, `routes_jobs.py` left in place but with their handlers replaced by 410 Gone responses pointing at the new transcripts API. M1 deletes these route files.
+- `backend/app/api/routes_models.py` returns `{"asr": [], "llm": []}` until M1 repopulates the ASR list and M3 repopulates the LLM list.
 
-For MVP:
-1. Implement keyword-based retrieval first
-2. Make embedding retrieval optional and easy to disable
-3. Retrieve top-k chunks relevant to the prompt before classification
-4. Then classify/rerank them with the selected LLM
+Frontend deletions:
 
-PHASE 7 — JOB SYSTEM
-Create:
-- backend/app/services/jobs/task_dispatcher.py
-- backend/app/services/jobs/worker_tasks.py
-- backend/app/services/jobs/progress_tracker.py
+- `frontend/components/HighlightSummaryCard.tsx`
+- `frontend/components/SectionResults.tsx`
+- `frontend/components/SupportingScriptPanel.tsx`
+- `frontend/components/TranscriptViewer.tsx` (replaced by `ScriptViewer.tsx` in M2)
+- `frontend/app/history/page.tsx`
 
-Implement background job pipeline:
-1. validate request
-2. parse video ID
-3. fetch metadata
-4. get transcript:
-   - if transcript_source == youtube_captions, force captions
-   - if transcript_source == stt, force selected ASR
-   - if transcript_source == auto, try captions then fallback to selected ASR
-5. optional translation
-6. normalize transcript
-7. chunk transcript
-8. analyze prompt
-9. retrieve candidate chunks
-10. classify chunks
-11. generate final result
-12. persist results
-13. update job status at each stage
+Frontend kept (reused by M2/M3 with minor prop changes):
 
-Expose progress for frontend polling.
+- `frontend/components/JobProgressPanel.tsx`
+- `frontend/components/VideoMetadataCard.tsx`
 
-PHASE 8 — FRONTEND SCAFFOLD
-Create Next.js app with:
-- app/page.tsx
-- app/history/page.tsx
-- components/
-- lib/api.ts
-- lib/types.ts
+`frontend/app/page.tsx` reduced to a placeholder banner ("Pipeline rebuilt — M1 in progress") so `npm run build` stays green.
 
-Main page must include:
-- YouTube URL input
-- prompt textarea
-- transcript source selector:
-  - Auto
-  - YouTube captions
-  - Speech-to-text
-- ASR selector:
-  - faster-whisper
-  - Dolphin ASR
-- translation selector
-- LLM selector:
-  - Qwen2.5-7B-Instruct
-  - Llama-3.1-8B-Instruct
-- output mode:
-  - Highlights first
-  - Full detail
-- noise filter selector:
-  - Low
-  - Medium
-  - Aggressive
-- checkboxes:
-  - Show timestamps
-  - Show evidence script
-  - Preserve original transcript
+Config cleanup in `backend/app/config.py`:
 
-When submitted:
-- call POST /api/videos/extract
-- poll GET /api/jobs/{job_id}
-- display progress stages
-
-PHASE 9 — RESULTS UI
-Build result screen components:
-- VideoMetadataCard
-- HighlightSummaryCard
-- SectionResults
-- SupportingScriptPanel
-- TranscriptViewer
-- JobProgressPanel
+- Drop keys: `dolphin_*`, `whisper_*`, `retrieval_*`, `enable_embedding_retrieval`, `embedding_model_name`, `default_asr_engine`.
+- WhisperX keys are added in M1, not M0.
 
 Requirements:
-- show highlights first
-- allow expanding each section for detailed bullets
-- allow expanding supporting script with timestamps
-- render original and translated transcript if available
-- support rerun with different prompt or model later
 
-PHASE 10 — HISTORY AND EXPORT
-Add history page:
-- list recent jobs
-- list status
-- reopen results
+- `backend/requirements.txt`: remove `faster-whisper`. `whisperx` is added in M1.
 
-Add exporters:
-- JSON export
-- Markdown export
-- leave PDF exporter scaffolded but optional for MVP
+#### M0.4 — Verification gate
 
-DATABASE SCHEMA
-Implement tables:
-1. videos
-   - id
-   - video_id
-   - source_url
-   - title
-   - channel_name
-   - duration_seconds
-   - thumbnail_url
-   - published_at
-   - created_at
+- `pip install -r backend/requirements.txt` clean (no missing-import errors).
+- `python -m pytest backend/app/tests/ -v` — surviving tests pass: `test_health.py`, `test_url_parser.py`, `test_utils.py`.
+- `uvicorn app.main:app --reload` starts without import errors. `GET /api/health` returns 200. `GET /api/models` returns `{"asr": [], "llm": []}`.
+- `npm run build` in `frontend/` succeeds.
+- M0 commit reads as a deletion commit (large `-` count, small `+` count).
 
-2. jobs
-   - id
-   - video_id
-   - status
-   - transcript_source_mode
-   - asr_engine
-   - llm_model
-   - translation_target
-   - user_prompt
-   - output_mode
-   - noise_filter_level
-   - created_at
-   - updated_at
-   - error_message
+---
 
-3. transcripts
-   - id
-   - video_id
-   - source_type
-   - source_language
-   - target_language
-   - raw_text
-   - created_at
+### M1 — Extraction & WhisperX pipeline (backend only)
 
-4. transcript_segments
-   - id
-   - transcript_id
-   - segment_id
-   - start_seconds
-   - end_seconds
-   - text
-   - translated_text
-   - speaker
-   - source_label
+Goal: `POST /api/transcripts` → poll → receive `[{timestamp, text}]`. Async + polling per the contract below.
 
-5. transcript_chunks
-   - id
-   - transcript_id
-   - chunk_id
-   - start_seconds
-   - end_seconds
-   - text
-   - translated_text
-   - embedding_vector nullable
+New service:
 
-6. chunk_labels
-   - id
-   - job_id
-   - chunk_id
-   - label
-   - confidence
-   - matched_targets_json
-   - reasons_json
+- `backend/app/services/transcription/transcription_service.py`
+  - Priority 1: probe captions via `yt-dlp --write-auto-subs --sub-langs "en.*,en"` (preferred) and any-language fallback. Parse VTT into `[{start, end, text}]` segments.
+  - Priority 2: download audio with `yt-dlp -f bestaudio`, convert to 16 kHz mono WAV via ffmpeg, run WhisperX with VAD chunking and word-level alignment.
 
-7. results
-   - id
-   - job_id
-   - highlights_json
-   - sections_json
-   - result_json
-   - created_at
+New ASR provider:
 
-API CONTRACTS
-POST /api/videos/extract request:
-{
-  "youtube_url": "https://www.youtube.com/watch?v=abc123",
-  "prompt": "Extract all advice on creating guitar chords",
-  "transcript_source": "auto",
-  "asr_engine": "faster_whisper",
-  "llm_model": "qwen2.5-7b-instruct",
-  "translation_target": null,
-  "output_mode": "highlights_first",
-  "noise_filter_level": "medium",
-  "show_evidence": true,
-  "preserve_original_transcript": true
-}
+- `backend/app/services/asr/whisperx_service.py`. Single concrete WhisperX class behind a thin `AsrProvider` ABC in `base.py`. No registry abstraction — when a second provider is added later, the registry can return.
 
-GET /api/models response:
-{
-  "asr": ["faster_whisper", "dolphin"],
-  "llm": ["qwen2.5-7b-instruct", "llama3.1-8b-instruct"]
-}
+WhisperX must:
 
-FINAL RESULT SHAPE
-Return final result JSON like:
-{
-  "job_id": "job_123",
-  "video": {
-    "video_id": "abc123",
-    "title": "How to build chords",
-    "channel": "Example Music"
-  },
-  "request": {
-    "prompt": "Extract all advice on creating guitar chords",
-    "asr_engine": "faster_whisper",
-    "llm_model": "qwen2.5-7b-instruct",
-    "translation_target": "en"
-  },
-  "highlights": [
-    {
-      "title": "Choose the song key first",
-      "timestamp": "02:31",
-      "summary": "The speaker says to identify the tonal center before building chord shapes.",
-      "chunk_ids": ["chunk_004"]
-    }
-  ],
-  "sections": [
-    {
-      "title": "Finding the key",
-      "points": [
-        {
-          "timestamp": "02:31",
-          "detail": "Start by finding the tonal center of the melody before assigning chords."
-        }
-      ],
-      "supporting_script": [
-        {
-          "timestamp_start": "02:31",
-          "timestamp_end": "02:50",
-          "text": "Before you build the chord progression, first listen for the home note..."
-        }
-      ]
-    }
-  ]
-}
+- Use VAD (`pyannote` default, `silero` fallback) to chunk audio before transcription. Long-form videos must not be passed in a single forward pass.
+- Use the ROCm-built PyTorch wheel. ROCm exposes itself as `cuda` to torch, so `device="cuda"` is correct under WSL/ROCm.
+- Use `compute_type="float16"` on ROCm GPU and `int8` on CPU.
+- Tune `batch_size` (default 8) downward when VRAM is tight to prevent OOM on long videos.
+- Run word-level alignment via the language-appropriate alignment model (auto-select).
 
-IMPORTANT IMPLEMENTATION RULES
-- Do not collapse the whole transcript into one summary
-- Always preserve timestamped evidence
-- Use only relevant transcript chunks for the final extraction
-- Keep source transcript and translated transcript separate
-- Make providers swappable
-- Keep code clean and typed
-- Add TODO comments only where future work is genuinely needed
-- Make the app runnable locally with clear setup instructions
+WhisperX config keys added in `backend/app/config.py`:
 
-DELIVERABLES
-1. Working monorepo scaffold
-2. Backend API with job pipeline
-3. Frontend UI for submitting and viewing jobs
-4. ASR provider selection
-5. LLM selection
-6. Prompt-guided extraction pipeline
-7. README with setup steps
-8. Example .env file
-9. Basic tests for parser, chunker, and route health
+- `whisperx_model_size` (default `large-v2`)
+- `whisperx_device` (default `cuda`)
+- `whisperx_compute_type` (default `float16`)
+- `whisperx_batch_size` (default `8`)
+- `whisperx_vad_method` (default `pyannote`)
+- `whisperx_chunk_size` (default `30` seconds)
+- `whisperx_align_model` (default empty → auto by language)
+- `hip_visible_devices` env passthrough for ROCm
+
+Dependency install:
+
+- `backend/requirements.txt` gains `whisperx>=3.1.0`.
+- A new `backend/requirements-rocm.txt` pins the ROCm-built torch + torchaudio so CPU-only contributors don't pull ROCm by accident:
+  ```
+  --index-url https://download.pytorch.org/whl/rocm6.x
+  torch
+  torchaudio
+  ```
+- `README.md` setup section gains: install ROCm wheel first, then run `pip install --no-deps whisperx>=3.1.0` to prevent whisperx pulling CUDA torch over the ROCm wheel. Set `HSA_OVERRIDE_GFX_VERSION` for unsupported GFX.
+
+DB shape after M1:
+
+- `Job` is renamed to `TranscriptionJob`. Final columns: `id, video_id, status, stage, progress_pct, source ('youtube_captions'|'whisperx'), language, error_message, warning_message, created_at, updated_at`.
+- `Transcript` and `TranscriptSegment` tables unchanged in shape (target_language already dropped in M0).
+- Wipe `app.db` again on first run.
+
+API contract:
+
+- `POST /api/transcripts`
+  body: `{ "youtube_url": "https://..." }`
+  response: `{ "transcript_job_id": "...", "status": "queued" }`
+- `GET /api/transcripts/{job_id}/status`
+  response: `{ "status": "queued"|"running"|"ready"|"failed", "stage": "...", "progress_pct": 0-100, "error_message": null|str, "warning": null|str }`
+- `GET /api/transcripts/{job_id}` (when status=`ready`)
+  response:
+  ```
+  {
+    "transcript_id": "...",
+    "video": { "video_id": "...", "title": "...", "channel": "...", "duration_seconds": 1234, "thumbnail_url": "..." },
+    "source": "youtube_captions" | "whisperx",
+    "language": "en",
+    "segments": [
+      { "timestamp": "00:00:12", "text": "Hello and welcome.", "start": 12.34, "end": 14.10 },
+      ...
+    ]
+  }
+  ```
+
+`timestamp` is rendered as `hh:mm:ss` (or `mm:ss` for sub-1h videos) for direct UI display. `start` and `end` are floats in seconds preserved for downstream LLM passing.
+
+Pipeline stages exposed via `GET .../status`:
+
+`validating → fetching_metadata → fetching_transcript (captions or whisperx) → normalizing → persisting_transcript → ready`
+
+Tests:
+
+- `tests/test_transcription_service.py` — mocked yt-dlp + whisperx
+- `tests/test_routes_transcripts.py` — httpx + in-memory worker stub
+
+Verification:
+
+- `GET /api/health` returns 200.
+- `GET /api/models` returns at least `{"asr": ["whisperx"]}`.
+- `POST /api/transcripts` with a short captioned video → poll → segments returned.
+- `POST /api/transcripts` with a video that has no captions → poll → WhisperX runs, segments returned with VAD-aligned timestamps.
+
+---
+
+### M2 — Frontend script display (frontend only)
+
+Goal: render the transcript array with timestamps in a clean component.
+
+New component `frontend/components/ScriptViewer.tsx`:
+
+- Props: `segments: TranscriptSegment[]`, `videoTitle?: string`, `videoChannel?: string`, `source: "youtube_captions" | "whisperx"`.
+- Rows: `[hh:mm:ss] text`. Click a timestamp to copy it to the clipboard.
+- Sticky header with `video title · source badge · segment count · total duration`.
+- Basic windowing only if performance demands it; defer `react-window` unless transcript length > 5000 segments.
+
+`frontend/lib/types.ts` adds:
+
+```ts
+export interface TranscriptSegment { timestamp: string; text: string; start: number; end: number; }
+export interface TranscriptionJobStatus { status: "queued"|"running"|"ready"|"failed"; stage: string|null; progress_pct: number|null; error_message: string|null; warning: string|null; }
+export interface TranscriptResponse { transcript_id: string; video: { video_id: string; title: string|null; channel: string|null; duration_seconds: number|null; thumbnail_url: string|null }; source: "youtube_captions"|"whisperx"; language: string|null; segments: TranscriptSegment[]; }
+```
+
+`frontend/lib/api.ts` adds `submitTranscription`, `pollTranscriptionStatus`, `fetchTranscript`. Polling reuses the existing recursive-`setTimeout` pattern.
+
+`frontend/app/page.tsx` rewritten as state machine: `idle → submitting → polling → ready`. While polling, render `<JobProgressPanel />`. When ready, render `<VideoMetadataCard />` + `<ScriptViewer />`.
+
+Verification: `npm run build` succeeds; manual run with a known captioned video shows timestamps and text.
+
+---
+
+### M3 — LLM routing & summarization (full stack)
+
+Goal: user clicks "Summarize", picks a model (and optionally pastes an OpenAI key), gets a comprehensive summary back.
+
+New service tree `backend/app/services/llm_v2/`:
+
+- `base.py`: `LlmProvider` protocol.
+  ```python
+  class LlmProvider(Protocol):
+      def complete(self, *, system: str, user: str, temperature: float, max_tokens: int) -> LlmResponse: ...
+  ```
+- `ollama_provider.py`: wraps the existing `backend/app/services/llm/ollama_client.py` (kept) for `qwen2.5-7b-instruct` and `llama3.1-8b-instruct`.
+- `openai_provider.py`: thin httpx client. Reads API key from request only — never from env, never written to DB or logs.
+- `router.py`: `get_provider(model_id: str, openai_api_key: Optional[str]) -> LlmProvider`. Raises `MissingApiKeyError` when `model_id` starts with `openai/` and the key is missing.
+
+Supported `model_id` values (configurable list in `backend/app/config.py`):
+
+- `qwen2.5-7b-instruct`
+- `llama3.1-8b-instruct`
+- `openai/gpt-4o-mini`
+- `openai/gpt-4o`
+- `openai/gpt-4.1-mini`
+
+New service `backend/app/services/summarization/summarize_service.py`:
+
+System prompt (fixed, versioned via `prompt_version`):
+
+> You are a careful assistant that reads a transcript of a video and writes a comprehensive summary. Cover every distinct topic, claim, and example in the transcript. Preserve the speaker's order. Cite timestamps in `[hh:mm:ss]` form. Do not invent information not present in the transcript. If sections of the transcript are unclear, say so explicitly.
+
+User message format:
+
+```
+[hh:mm:ss] segment text
+[hh:mm:ss] segment text
+...
+```
+
+New DB table `summaries`:
+
+- `id, transcript_id, model_id, prompt_version, content, token_usage_json, created_at`
+- Cache key: `(transcript_id, model_id, prompt_version)`. Re-summarize only when one of these changes.
+
+API:
+
+- `POST /api/transcripts/{transcript_id}/summarize`
+  body: `{ "model_id": "qwen2.5-7b-instruct", "openai_api_key": null|"sk-..." }`
+  response: `{ "summary_id": "...", "content": "...", "model_id": "...", "cached": true|false }`
+  Errors:
+  - `400 missing_api_key` when an `openai/*` model is selected without a key
+  - `404 transcript_not_found`
+  - `422 transcript_too_long` (rare; same token-budget guard as M4)
+- `GET /api/summaries/{summary_id}` → `{ content, model_id, created_at }`
+
+Security:
+
+- A logging filter redacts any field named `openai_api_key` and any value starting with `sk-` from log output.
+- The key never appears in DB rows, error messages, or job records.
+
+Frontend additions:
+
+- `frontend/components/ModelPicker.tsx` — radio cards for the two Ollama models + an OpenAI section that reveals an API-key password input when an OpenAI model is selected. Key kept in `useState` only; not in `localStorage` or `sessionStorage`.
+- `frontend/components/SummarizeButton.tsx` and `frontend/components/SummaryPanel.tsx` (renders markdown).
+- `frontend/lib/api.ts` adds `requestSummary({ transcriptId, modelId, openaiApiKey })`.
+
+Tests:
+
+- Router: `MissingApiKeyError` on `openai/*` without a key; provider selection per model id.
+- Summarize service: mocked provider, verify timestamp formatting and prompt assembly.
+- E2E: `POST /api/transcripts/{id}/summarize` against each model returns content; cache hit on second call.
+
+---
+
+### M4 — Contextual Q&A (full stack)
+
+Goal: user asks a question, gets an answer grounded only in the transcript or the exact refusal sentence.
+
+#### Decision: full-context window, no vector store (for MVP)
+
+Rationale:
+
+- Context budgets — Qwen2.5-7B 32k, Llama-3.1-8B 128k, OpenAI 4o/4o-mini 128k.
+- Typical 60-min YouTube transcript ≈ 10–15k tokens — well within all three.
+- For the small percentage of videos that exceed budget, return a clear `TranscriptTooLongError` with the offending token count rather than silently degrading.
+
+Token-budget guard in `backend/app/services/qa/qa_service.py`:
+
+- OpenAI: estimate via `tiktoken`.
+- Local: estimate via `len(chars) / 4` heuristic (good enough for guard purposes).
+- Reject before sending if `system + user + reserve > model_context`.
+
+Vector-store fallback is deferred (M4.5):
+
+> If users repeatedly hit `TranscriptTooLongError`, add `services/retrieval/keyword_retriever.py` (BM25 over segments) plus top-k retrieval. Embeddings are explicitly out of scope until BM25 hits its own ceiling.
+
+This keeps M4 lean and avoids reintroducing the retrieval pipeline that M0 just retired.
+
+#### Service
+
+`backend/app/services/qa/qa_service.py` with the strict system prompt (verbatim, must not be paraphrased):
+
+> You are a precise data extractor. Answer the user's question using ONLY the provided transcript. If the answer is not contained within the transcript, reply exactly with 'The video does not contain this information.' Do not use outside knowledge.
+
+User message format:
+
+```
+Transcript:
+[hh:mm:ss] segment text
+[hh:mm:ss] segment text
+...
+
+Question: <user question>
+```
+
+LLM call settings:
+
+- `temperature = 0.1`
+- `max_tokens = 512` (configurable)
+
+Refusal handling:
+
+- The exact string `The video does not contain this information.` is treated as a sentinel by the API layer (returned as-is) and by tests (must not be rewritten by post-processing).
+
+#### API
+
+- `POST /api/transcripts/{transcript_id}/qa`
+  body: `{ "question": "...", "model_id": "...", "openai_api_key": null|"sk-..." }`
+  response: `{ "answer": "...", "model_id": "...", "token_usage": { "input": 1234, "output": 56 } | null, "refused": true|false }`
+  - `refused` is true when `answer == "The video does not contain this information."`.
+  - Same error codes as `/summarize` plus `422 transcript_too_long`.
+
+Stateless: not persisted by default. If multi-turn or history is wanted later, add a `qa_history` table in M4.5.
+
+#### Frontend additions
+
+- `frontend/components/QaPanel.tsx` — question input, ask button, answer area, "asked questions" list (in-memory only).
+- Reuses `<ModelPicker />` from M3 with a single shared model selection across summarize + Q&A.
+
+Tests:
+
+- Refusal phrasing: mocked provider returns the exact refusal sentence; the API layer does not rewrite it.
+- Token-budget guard: synthetic over-budget transcript raises `TranscriptTooLongError` before the provider is called.
+- E2E: in-scope question returns an answer with timestamps; out-of-scope question returns the exact refusal sentence.
+
+---
+
+## API contracts (canonical)
+
+```
+GET    /api/health                                  -> { ok: true }
+GET    /api/models                                  -> { asr: ["whisperx"], llm: [...] }
+
+POST   /api/transcripts                             body { youtube_url }
+                                                    -> { transcript_job_id, status: "queued" }
+GET    /api/transcripts/{job_id}/status             -> { status, stage, progress_pct, error_message?, warning? }
+GET    /api/transcripts/{job_id}                    -> { transcript_id, video, source, language, segments[] }
+
+POST   /api/transcripts/{transcript_id}/summarize   body { model_id, openai_api_key? }
+                                                    -> { summary_id, content, model_id, cached }
+GET    /api/summaries/{summary_id}                  -> { content, model_id, created_at }
+
+POST   /api/transcripts/{transcript_id}/qa          body { question, model_id, openai_api_key? }
+                                                    -> { answer, model_id, token_usage?, refused }
+```
+
+## Database schema (after M1–M4)
+
+- `videos` — unchanged from current. Keys: `id, video_id, source_url, title, channel_name, duration_seconds, thumbnail_url, published_at, created_at`.
+- `transcription_jobs` — replaces `jobs`. Keys: `id, video_id, status, stage, progress_pct, source, language, error_message, warning_message, created_at, updated_at`.
+- `transcripts` — keys: `id, video_id, source_type, source_language, raw_text, created_at`. (`target_language` dropped in M0.)
+- `transcript_segments` — keys: `id, transcript_id, segment_id, start_seconds, end_seconds, text, speaker, source_label`. (`translated_text` dropped in M0.)
+- `summaries` — new in M3. Keys: `id, transcript_id, model_id, prompt_version, content, token_usage_json, created_at`.
+- Dropped (M0): `chunk_labels`, `transcript_chunks`, `results`.
+
+## Output behavior rules
+
+- Summary covers the full transcript with `[hh:mm:ss]` timestamps.
+- Q&A answers only from the transcript and refuses out-of-scope questions verbatim with the sentinel sentence.
+- All outputs preserve timestamps from the transcript.
+- Source transcript text is canonical. Translation is deferred until after M4.
+- Provider interfaces (LLM, ASR) are swappable; concrete files live in `services/asr/` and `services/llm_v2/`.
+
+## Open assumptions (revisable on request)
+
+1. Translation is deferred. Reintroducing it would add a second WhisperX `task="translate"` pass in M1 plus a `translated_text` column on `transcript_segments`.
+2. `faster_whisper` and `dolphin` are deleted, not retired. Re-adding either later means a fresh implementation behind `AsrProvider`.
+3. `user_prompt` was dropped entirely in M0 (chosen over the nullable-first alternative).
+4. OpenAI key is in-memory on the frontend. No `localStorage`, no `sessionStorage`, no cookies. A single-line opt-in to `sessionStorage` is available later if requested.
+5. Summary cache key includes `prompt_version` so changing the system prompt forces a re-summary.
+6. Q&A is stateless. A `qa_history` table is the M4.5 add if multi-turn is wanted.
+7. No vector store in M4. BM25 retrieval is the M4.5 fallback if `TranscriptTooLongError` shows up in practice.

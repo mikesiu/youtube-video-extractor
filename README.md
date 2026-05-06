@@ -78,13 +78,18 @@ The frontend will be available at `http://localhost:3000`.
 
 ## API endpoints
 
+> The extraction endpoints (`POST /api/videos/extract`, `GET /api/jobs/{id}`, `GET /api/results/{id}`) are being retired in M0. The new staged pipeline is documented in `docs/build-spec.md`.
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/health` | Health check |
 | GET | `/api/models` | List available ASR and LLM models |
-| POST | `/api/videos/extract` | Submit a new extraction job |
-| GET | `/api/jobs/{job_id}` | Poll job status |
-| GET | `/api/results/{job_id}` | Fetch extraction result |
+| POST | `/api/transcripts` | Submit a new transcription job (M1) |
+| GET | `/api/transcripts/{job_id}/status` | Poll transcription job status (M1) |
+| GET | `/api/transcripts/{job_id}` | Fetch the timestamped transcript (M1) |
+| POST | `/api/transcripts/{transcript_id}/summarize` | Request a comprehensive summary (M3) |
+| GET | `/api/summaries/{summary_id}` | Fetch a cached summary (M3) |
+| POST | `/api/transcripts/{transcript_id}/qa` | Ask a bounded question over the transcript (M4) |
 
 ## Running tests
 
@@ -94,6 +99,8 @@ python -m pytest app/tests/ -v
 ```
 
 ## Testing ASR locally
+
+> The faster-whisper smoke test below is being retired in M0 along with the faster-whisper provider. M1 introduces a WhisperX-based smoke test in its place. Treat this section as historical reference until M1 lands.
 
 You can smoke-test the faster-whisper ASR service against any local WAV file
 without running the full server.
