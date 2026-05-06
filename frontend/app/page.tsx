@@ -4,11 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import JobProgressPanel from "@/components/JobProgressPanel";
 import ModelPicker from "@/components/ModelPicker";
 import ScriptViewer from "@/components/ScriptViewer";
+import QaPanel from "@/components/QaPanel";
+import type { QaHistoryEntry } from "@/components/QaPanel";
 import SummaryPanel from "@/components/SummaryPanel";
 import VideoMetadataCard from "@/components/VideoMetadataCard";
 import {
   fetchModels,
   fetchTranscript,
+  requestQa,
   requestSummary,
   startTranscriptionPoll,
   submitTranscription,
@@ -41,6 +44,9 @@ export default function Home() {
   const [summaryTruncated, setSummaryTruncated] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summarizeError, setSummarizeError] = useState<string | null>(null);
+  const [qaEntries, setQaEntries] = useState<QaHistoryEntry[]>([]);
+  const [qaLoading, setQaLoading] = useState(false);
+  const [qaError, setQaError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,6 +73,9 @@ export default function Home() {
     setSummarizeError(null);
     setOpenaiKey("");
     setSummaryLoading(false);
+    setQaEntries([]);
+    setQaError(null);
+    setQaLoading(false);
   }, []);
 
   const reset = useCallback(() => {
@@ -174,10 +183,42 @@ export default function Home() {
     }
   }, [transcript, modelId, openaiKey]);
 
+  const onQaAsk = useCallback(
+    async (question: string) => {
+      if (!transcript || !modelId) return;
+      setQaError(null);
+      setQaLoading(true);
+      try {
+        const res = await requestQa({
+          transcriptId: transcript.transcript_id,
+          question,
+          modelId,
+          openaiApiKey: modelId.startsWith("openai/") ? openaiKey : null,
+        });
+        setQaEntries((prev) => [
+          {
+            question,
+            answer: res.answer,
+            refused: res.refused,
+          },
+          ...prev,
+        ]);
+      } catch (err) {
+        setQaError(
+          err instanceof Error ? err.message : "Could not get an answer"
+        );
+      } finally {
+        setQaLoading(false);
+      }
+    },
+    [transcript, modelId, openaiKey]
+  );
+
   const busy = phase === "submitting" || phase === "polling";
   const needsOpenAiKey = modelId.startsWith("openai/");
   const canSummarize =
     Boolean(transcript && modelId && (!needsOpenAiKey || openaiKey.trim()));
+  const analysisBusy = summaryLoading || qaLoading;
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-10">
@@ -270,7 +311,7 @@ export default function Home() {
                   models={llmModels}
                   value={modelId}
                   onChange={setModelId}
-                  disabled={summaryLoading}
+                  disabled={analysisBusy}
                 />
               </div>
             ) : (
@@ -294,7 +335,7 @@ export default function Home() {
                   autoComplete="off"
                   value={openaiKey}
                   onChange={(e) => setOpenaiKey(e.target.value)}
-                  disabled={summaryLoading}
+                  disabled={analysisBusy}
                   placeholder="sk-…"
                   className="mt-1 w-full max-w-md rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
                 />
@@ -305,7 +346,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => void onSummarize()}
-                disabled={!canSummarize || summaryLoading || !llmModels.length}
+                disabled={!canSummarize || analysisBusy || !llmModels.length}
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {summaryLoading ? "Summarizing…" : "Summarize video"}
@@ -333,6 +374,16 @@ export default function Home() {
                 isTruncated={summaryTruncated}
               />
             ) : null}
+
+            <QaPanel
+              disabled={
+                !canSummarize || !llmModels.length || summaryLoading
+              }
+              loading={qaLoading}
+              error={qaError}
+              entries={qaEntries}
+              onAsk={onQaAsk}
+            />
           </section>
 
           <button

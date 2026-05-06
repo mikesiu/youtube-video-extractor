@@ -71,3 +71,21 @@ class SummaryDetailResponse(BaseModel):
     is_truncated: bool
 
     model_config = {"from_attributes": True}
+
+
+class QaRequest(BaseModel):
+    question: str = Field(..., min_length=1)
+    model_id: str = Field(..., min_length=1)
+    openai_api_key: Optional[str] = None
+
+
+class QaTokenUsage(BaseModel):
+    input: int
+    output: int
+
+
+class QaResponse(BaseModel):
+    answer: str
+    model_id: str
+    token_usage: Optional[QaTokenUsage] = None
+    refused: bool

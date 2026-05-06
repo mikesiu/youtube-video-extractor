@@ -54,3 +54,15 @@ export interface SummarizeResponsePayload {
   cached: boolean;
   is_truncated: boolean;
 }
+
+export interface QaTokenUsagePayload {
+  input: number;
+  output: number;
+}
+
+export interface QaResponsePayload {
+  answer: string;
+  model_id: string;
+  token_usage: QaTokenUsagePayload | null;
+  refused: boolean;
+}

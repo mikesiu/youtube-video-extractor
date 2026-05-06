@@ -1,5 +1,6 @@
 import type {
   ModelListPayload,
+  QaResponsePayload,
   SummarizeResponsePayload,
   TranscriptionJobStatus,
   TranscriptResponse,
@@ -9,6 +10,31 @@ const BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 const DEFAULT_POLL_INTERVAL_MS = 1500;
+
+function formatApiDetail(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) =>
+        typeof item === "object" && item !== null
+          ? JSON.stringify(item)
+          : String(item)
+      )
+      .join("; ");
+  }
+  if (detail && typeof detail === "object") {
+    const d = detail as Record<string, unknown>;
+    if (d.code === "transcript_too_long") {
+      return (
+        "This transcript is too long for the selected model's context window " +
+        "(including your question). Try another model with a larger context, " +
+        "or wait for a retrieval-based update."
+      );
+    }
+    return JSON.stringify(detail);
+  }
+  return String(detail);
+}
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -32,7 +58,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
             json !== null &&
             "detail" in json
           ) {
-            detail = String((json as Record<string, unknown>).detail);
+            detail = formatApiDetail((json as Record<string, unknown>).detail);
           } else {
             detail = text;
           }
@@ -80,6 +106,33 @@ export async function fetchTranscript(
 
 export async function fetchModels(): Promise<ModelListPayload> {
   return apiFetch<ModelListPayload>("/api/models");
+}
+
+export async function requestQa(payload: {
+  transcriptId: string;
+  question: string;
+  modelId: string;
+  openaiApiKey?: string | null;
+}): Promise<QaResponsePayload> {
+  const body: {
+    question: string;
+    model_id: string;
+    openai_api_key?: string | null;
+  } = {
+    question: payload.question,
+    model_id: payload.modelId,
+  };
+  if (payload.openaiApiKey?.trim()) {
+    body.openai_api_key = payload.openaiApiKey.trim();
+  }
+  return apiFetch<QaResponsePayload>(
+    `/api/transcripts/${encodeURIComponent(payload.transcriptId)}/qa`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  );
 }
 
 export async function requestSummary(payload: {

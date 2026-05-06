@@ -3,6 +3,8 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings
 
+from .services.qa.constants import QA_SYSTEM_PROMPT
+
 
 class Settings(BaseSettings):
     app_env: str = "development"
@@ -36,6 +38,11 @@ class Settings(BaseSettings):
     summarize_max_output_tokens: int = 4096
     summarize_token_safety_margin: int = 2048
     llm_completion_timeout: int = 600
+
+    qa_system_prompt: str = QA_SYSTEM_PROMPT
+    qa_temperature: float = 0.1
+    qa_max_output_tokens: int = 512
+    qa_token_safety_margin: int = 1024
 
     audio_cache_dir: str = "./audio_cache"
 
