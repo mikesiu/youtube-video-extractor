@@ -1,6 +1,6 @@
-"""Unit tests for ProgressTracker."""
+"""Unit tests for ProgressTracker (M1 transcription stages)."""
 
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -8,12 +8,13 @@ from app.services.jobs.progress_tracker import ProgressTracker, _STAGE_MAP
 
 
 class TestStageMap:
-    def test_all_13_stages_are_defined(self):
+    def test_m1_stages_are_defined(self):
         expected = {
-            "validating", "parsing_video_id", "fetching_metadata",
-            "fetching_transcript", "normalizing", "merging", "chunking",
-            "persisting_transcript", "analyzing_prompt", "retrieving_chunks",
-            "classifying_chunks", "generating_result", "persisting_result",
+            "validating",
+            "fetching_metadata",
+            "fetching_transcript",
+            "normalizing",
+            "persisting_transcript",
         }
         assert set(_STAGE_MAP.keys()) == expected
 
@@ -21,22 +22,9 @@ class TestStageMap:
         pcts = [pct for _, pct in _STAGE_MAP.values()]
         assert pcts == sorted(pcts), "progress_pct values must be monotonically increasing"
 
-    def test_final_stage_sets_completed_and_100(self):
-        status, pct = _STAGE_MAP["persisting_result"]
-        assert status == "completed"
-        assert pct == 100
-
-    def test_intermediate_stages_set_processing(self):
+    def test_all_stages_use_running_status(self):
         for stage, (status, _) in _STAGE_MAP.items():
-            if stage != "persisting_result":
-                assert status == "processing", f"{stage!r} should have status 'processing'"
-
-    def test_first_stage_pct_is_5(self):
-        assert _STAGE_MAP["validating"][1] == 5
-
-    def test_classifying_chunks_pct_is_80(self):
-        # LLM classification can be slow — ensure it has enough visual weight
-        assert _STAGE_MAP["classifying_chunks"][1] == 80
+            assert status == "running", f"{stage!r} should have status 'running'"
 
 
 class TestProgressTrackerSetStage:
@@ -49,26 +37,12 @@ class TestProgressTrackerSetStage:
         mock_crud.update_job_status.assert_called_once_with(
             mock_db,
             "job-abc",
-            status="processing",
+            status="running",
             stage="validating",
             progress_pct=5,
         )
 
-    def test_set_stage_persisting_result_sends_completed(self):
-        mock_db = MagicMock()
-        with patch("app.services.jobs.progress_tracker.crud_jobs") as mock_crud:
-            tracker = ProgressTracker("job-xyz", mock_db)
-            tracker.set_stage("persisting_result")
-
-        mock_crud.update_job_status.assert_called_once_with(
-            mock_db,
-            "job-xyz",
-            status="completed",
-            stage="persisting_result",
-            progress_pct=100,
-        )
-
-    def test_unknown_stage_defaults_to_processing_pct_0(self):
+    def test_unknown_stage_defaults_to_running_pct_0(self):
         mock_db = MagicMock()
         with patch("app.services.jobs.progress_tracker.crud_jobs") as mock_crud:
             tracker = ProgressTracker("job-1", mock_db)
@@ -77,7 +51,7 @@ class TestProgressTrackerSetStage:
         mock_crud.update_job_status.assert_called_once_with(
             mock_db,
             "job-1",
-            status="processing",
+            status="running",
             stage="totally_unknown_stage",
             progress_pct=0,
         )
@@ -103,8 +77,8 @@ class TestProgressTrackerWarn:
         mock_db = MagicMock()
         with patch("app.services.jobs.progress_tracker.crud_jobs") as mock_crud:
             tracker = ProgressTracker("job-1", mock_db)
-            tracker.warn("translation skipped")
+            tracker.warn("caption timing approximate")
 
         mock_crud.update_job_warning.assert_called_once_with(
-            mock_db, "job-1", "translation skipped"
+            mock_db, "job-1", "caption timing approximate"
         )

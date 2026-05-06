@@ -1,0 +1,8 @@
+# Install ROCm PyTorch wheels first (WSL/Ubuntu + AMD GPU), then:
+#   pip install --no-deps -r requirements.txt
+# so whisperx does not overwrite torch with a CUDA build.
+#
+# Replace rocm6.x with the wheel index that matches your driver/toolkit, e.g. rocm6.2.
+--index-url https://download.pytorch.org/whl/rocm6.2
+torch
+torchaudio

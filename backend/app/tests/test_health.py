@@ -20,18 +20,8 @@ def test_models(client):
     response = client.get("/api/models")
     assert response.status_code == 200
     data = response.json()
-    assert data["asr"] == []
+    assert data["asr"] == ["whisperx"]
     assert data["llm"] == []
-
-
-def test_extract_endpoint_is_retired(client):
-    response = client.post("/api/videos/extract", json={})
-    assert response.status_code == 410
-
-
-def test_jobs_endpoint_is_retired(client):
-    response = client.get("/api/jobs/example")
-    assert response.status_code == 410
 
 
 def test_results_endpoint_removed(client):

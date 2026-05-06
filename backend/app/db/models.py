@@ -24,27 +24,30 @@ class Video(Base):
     published_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
-    jobs = relationship("Job", back_populates="video")
+    transcription_jobs = relationship(
+        "TranscriptionJob", back_populates="video"
+    )
     transcripts = relationship("Transcript", back_populates="video")
 
 
-class Job(Base):
-    __tablename__ = "jobs"
+class TranscriptionJob(Base):
+    __tablename__ = "transcription_jobs"
 
     id = Column(String, primary_key=True, default=_new_id)
     video_id = Column(String, ForeignKey("videos.id"), nullable=False)
-    status = Column(String, nullable=False, default="pending")
+    status = Column(String, nullable=False, default="queued")
     stage = Column(String, nullable=True)
     progress_pct = Column(Integer, nullable=True, default=0)
-    transcript_source_mode = Column(String, nullable=False, default="auto")
-    asr_engine = Column(String, nullable=True)
-    llm_model = Column(String, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    source = Column(String, nullable=True)
+    language = Column(String, nullable=True)
+    transcript_id = Column(String, ForeignKey("transcripts.id"), nullable=True)
     error_message = Column(Text, nullable=True)
     warning_message = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    video = relationship("Video", back_populates="jobs")
+    video = relationship("Video", back_populates="transcription_jobs")
+    transcript = relationship("Transcript", foreign_keys=[transcript_id])
 
 
 class Transcript(Base):

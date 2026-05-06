@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 from ..config import get_settings
@@ -24,5 +24,10 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def init_db() -> None:
     from . import models  # noqa: F401 — registers ORM models with Base metadata
+
+    legacy_tables = ("jobs", "chunk_labels", "transcript_chunks", "results")
+    with engine.begin() as conn:
+        for name in legacy_tables:
+            conn.execute(text(f"DROP TABLE IF EXISTS {name}"))
 
     Base.metadata.create_all(bind=engine)

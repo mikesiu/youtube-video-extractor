@@ -24,6 +24,14 @@ cd backend
 pip install -r requirements.txt
 ```
 
+**WhisperX (M1) and ROCm:** On AMD GPUs under WSL/Ubuntu, install the ROCm PyTorch wheel first using `backend/requirements-rocm.txt`, then install the rest with `pip install --no-deps -r requirements.txt` so WhisperX does not pull a CUDA-only `torch`. Set `HSA_OVERRIDE_GFX_VERSION` if your GFX version is unsupported. PyAnnote VAD may require accepting model terms on Hugging Face and setting `HF_TOKEN`; if PyAnnote fails to load, the worker falls back to Silero VAD.
+
+**RQ worker (transcription):** After Redis is up, run a worker that listens on the `transcription` queue (from `backend/` with the same virtualenv):
+
+```bash
+rq worker transcription
+```
+
 ## Setup
 
 ### 1. Clone and configure

@@ -8,6 +8,6 @@ router = APIRouter()
 @router.get("/models", response_model=ModelListResponse)
 def list_models() -> ModelListResponse:
     return ModelListResponse(
-        asr=[],
+        asr=["whisperx"],
         llm=[],
     )

@@ -4,7 +4,7 @@ from typing import AsyncGenerator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api import routes_health, routes_jobs, routes_models, routes_videos
+from .api import routes_health, routes_models, routes_transcripts
 from .core.exceptions import AppError, app_error_handler
 from .core.logging import configure_logging
 from .db.session import init_db
@@ -35,5 +35,4 @@ app.add_exception_handler(AppError, app_error_handler)
 
 app.include_router(routes_health.router, prefix="/api")
 app.include_router(routes_models.router, prefix="/api")
-app.include_router(routes_videos.router, prefix="/api")
-app.include_router(routes_jobs.router, prefix="/api")
+app.include_router(routes_transcripts.router, prefix="/api")
