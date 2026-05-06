@@ -11,8 +11,10 @@ from ..llm_v2.router import get_summarize_provider, openai_api_model_for
 from ..summarization.errors import TranscriptNotFoundError
 from ..summarization.token_count import count_tokens_openai, count_tokens_ollama_heuristic
 from ..transcription.timestamp_format import format_display_timestamp
+from .bm25_retrieval import select_lines_bm25
 from .constants import QA_REFUSAL_SENTINEL
 from .errors import TranscriptTooLongError
+from .qa_messages import build_qa_user_message
 
 
 @dataclass
@@ -21,11 +23,7 @@ class QaOutcome:
     model_id: str
     token_usage: dict[str, int] | None
     refused: bool
-
-
-def _build_user_message(transcript_lines: list[str], question: str) -> str:
-    body = "\n".join(transcript_lines)
-    return f"Transcript:\n{body}\n\nQuestion: {question.strip()}"
+    retrieval_used: bool
 
 
 def _is_refusal(answer: str) -> bool:
@@ -59,7 +57,6 @@ def ask_transcript(
     ]
 
     system = settings.qa_system_prompt
-    user_text = _build_user_message(lines, question)
 
     if model_id.startswith("openai/"):
         api_model = openai_api_model_for(model_id)
@@ -73,16 +70,36 @@ def ask_transcript(
         context_limit = settings.ollama_num_ctx
 
     system_tok = count_fn(system)
-    user_tok = count_fn(user_text)
     reserve_out = settings.qa_max_output_tokens
     margin = settings.qa_token_safety_margin
     input_budget = max(0, context_limit - reserve_out - margin)
-    prompt_tok = system_tok + user_tok
-    if prompt_tok > input_budget:
+    user_content_budget = input_budget - system_tok
+    if user_content_budget < 32:
         raise TranscriptTooLongError(
-            estimated_prompt_tokens=prompt_tok,
+            estimated_prompt_tokens=system_tok,
             limit=input_budget,
         )
+
+    full_user = build_qa_user_message(lines, question)
+    if count_fn(full_user) <= user_content_budget:
+        user_text = full_user
+        retrieval_used = False
+    else:
+        selected = select_lines_bm25(
+            lines,
+            question,
+            count_tokens=count_fn,
+            max_user_tokens=user_content_budget,
+            top_n=settings.qa_bm25_top_n,
+            neighbor_radius=settings.qa_bm25_neighbor_radius,
+        )
+        user_text = build_qa_user_message(selected, question)
+        retrieval_used = True
+        if count_fn(user_text) > user_content_budget:
+            raise TranscriptTooLongError(
+                estimated_prompt_tokens=count_fn(user_text),
+                limit=user_content_budget,
+            )
 
     try:
         provider = get_summarize_provider(model_id, openai_api_key)
@@ -109,4 +126,5 @@ def ask_transcript(
         model_id=model_id,
         token_usage=usage,
         refused=_is_refusal(answer),
+        retrieval_used=retrieval_used,
     )

@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     qa_temperature: float = 0.1
     qa_max_output_tokens: int = 512
     qa_token_safety_margin: int = 1024
+    qa_bm25_top_n: int = 48
+    qa_bm25_neighbor_radius: int = 1
 
     audio_cache_dir: str = "./audio_cache"
 

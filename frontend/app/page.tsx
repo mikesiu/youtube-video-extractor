@@ -200,6 +200,7 @@ export default function Home() {
             question,
             answer: res.answer,
             refused: res.refused,
+            retrievalUsed: res.retrieval_used,
           },
           ...prev,
         ]);

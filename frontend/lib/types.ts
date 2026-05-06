@@ -65,4 +65,5 @@ export interface QaResponsePayload {
   model_id: string;
   token_usage: QaTokenUsagePayload | null;
   refused: boolean;
+  retrieval_used: boolean;
 }

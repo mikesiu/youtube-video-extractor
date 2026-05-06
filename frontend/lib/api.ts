@@ -23,14 +23,6 @@ function formatApiDetail(detail: unknown): string {
       .join("; ");
   }
   if (detail && typeof detail === "object") {
-    const d = detail as Record<string, unknown>;
-    if (d.code === "transcript_too_long") {
-      return (
-        "This transcript is too long for the selected model's context window " +
-        "(including your question). Try another model with a larger context, " +
-        "or wait for a retrieval-based update."
-      );
-    }
     return JSON.stringify(detail);
   }
   return String(detail);

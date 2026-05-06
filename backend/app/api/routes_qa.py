@@ -56,4 +56,5 @@ def post_qa(
         model_id=out.model_id,
         token_usage=usage,
         refused=out.refused,
+        retrieval_used=out.retrieval_used,
     )

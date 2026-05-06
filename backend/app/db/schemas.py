@@ -89,3 +89,4 @@ class QaResponse(BaseModel):
     model_id: str
     token_usage: Optional[QaTokenUsage] = None
     refused: bool
+    retrieval_used: bool

@@ -38,7 +38,8 @@ def test_qa_transcript_not_found():
         assert r.status_code == 404
 
 
-def test_qa_transcript_too_long():
+def test_qa_transcript_too_long_when_service_still_raises():
+    """Last-resort budget failure (e.g. single segment larger than context)."""
     with patch("app.api.routes_qa.ask_transcript") as mock_ask:
         mock_ask.side_effect = TranscriptTooLongError(
             estimated_prompt_tokens=200_000,
@@ -63,6 +64,7 @@ def test_qa_success_refused(mock_ask):
         model_id="qwen2.5-7b-instruct",
         token_usage={"input": 50, "output": 10},
         refused=True,
+        retrieval_used=False,
     )
     client = TestClient(app)
     r = client.post(
@@ -73,6 +75,7 @@ def test_qa_success_refused(mock_ask):
     data = r.json()
     assert data["answer"] == QA_REFUSAL_SENTINEL
     assert data["refused"] is True
+    assert data["retrieval_used"] is False
     assert data["token_usage"] == {"input": 50, "output": 10}
 
 
@@ -83,6 +86,7 @@ def test_qa_success_with_answer(mock_ask):
         model_id="llama3.1-8b-instruct",
         token_usage=None,
         refused=False,
+        retrieval_used=False,
     )
     client = TestClient(app)
     r = client.post(
@@ -92,4 +96,23 @@ def test_qa_success_with_answer(mock_ask):
     assert r.status_code == 200
     data = r.json()
     assert data["refused"] is False
+    assert data["retrieval_used"] is False
     assert data["token_usage"] is None
+
+
+@patch("app.api.routes_qa.ask_transcript")
+def test_qa_success_retrieval_used(mock_ask):
+    mock_ask.return_value = QaOutcome(
+        answer="Snippet-based answer.",
+        model_id="qwen2.5-7b-instruct",
+        token_usage={"input": 10, "output": 5},
+        refused=False,
+        retrieval_used=True,
+    )
+    client = TestClient(app)
+    r = client.post(
+        "/api/transcripts/t1/qa",
+        json={"question": "Long video?", "model_id": "qwen2.5-7b-instruct"},
+    )
+    assert r.status_code == 200
+    assert r.json()["retrieval_used"] is True

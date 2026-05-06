@@ -9,6 +9,7 @@ export interface QaHistoryEntry {
   question: string;
   answer: string;
   refused: boolean;
+  retrievalUsed: boolean;
 }
 
 export interface QaPanelProps {
@@ -106,6 +107,15 @@ const QaPanel: FC<QaPanelProps> = ({
                   {e.answer}
                 </ReactMarkdown>
               </div>
+              {e.retrievalUsed ? (
+                <p className="border-t border-zinc-100 px-4 py-3 text-xs italic text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+                  <span className="mr-2 inline-flex rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-900 not-italic dark:bg-sky-950/80 dark:text-sky-100">
+                    Snippets
+                  </span>
+                  This video is very long. The answer was generated using the
+                  most relevant snippets.
+                </p>
+              ) : null}
             </li>
           ))}
         </ul>
