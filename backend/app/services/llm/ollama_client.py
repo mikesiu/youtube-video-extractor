@@ -6,7 +6,7 @@ Model names are resolved from Settings so they are never hardcoded here.
 Registry
 --------
 get_llm_provider(model_key) resolves a logical model key such as
-"qwen2.5-7b-instruct" to the configured Ollama model name and returns a
+"qwen2.5:1.5b" or "qwen2.5-7b-instruct" to the configured Ollama model name and returns a
 ready-to-use OllamaClient.  Unknown keys raise LLMProviderError with a clear
 message listing the available options.
 """
@@ -93,7 +93,7 @@ def get_llm_provider(model_key: str, *, timeout: int | None = None) -> LLMProvid
     """Return a configured LLMProvider for the given logical model key.
 
     Args:
-        model_key: One of "qwen2.5-7b-instruct" or "llama3.1-8b-instruct".
+        model_key: A logical Ollama model id from Settings (e.g. "qwen2.5:1.5b").
 
     Returns:
         OllamaClient configured with the resolved Ollama model name.
@@ -104,6 +104,7 @@ def get_llm_provider(model_key: str, *, timeout: int | None = None) -> LLMProvid
     settings = get_settings()
 
     registry: dict[str, str] = {
+        "qwen2.5:1.5b": settings.ollama_qwen_light_model,
         "qwen2.5-7b-instruct": settings.ollama_qwen_model,
         "llama3.1-8b-instruct": settings.ollama_llama_model,
     }

@@ -1,0 +1,25 @@
+---
+description: Database-layer structure, naming, and persistence conventions.
+globs:
+  - backend/app/db/**/*.py
+  - backend/**/*.sql
+---
+
+# Database Layer Boundaries
+
+- Keep SQLAlchemy models in `backend/app/db/models.py`, API schemas in `backend/app/db/schemas.py`, and persistence operations in `backend/app/db/crud_*.py`.
+- Keep route/service layers calling CRUD/repository functions instead of embedding ORM query logic.
+- Use the shared engine/session setup in `backend/app/db/session.py`.
+
+# Naming Conventions
+
+- Use snake_case for table and column names.
+- Keep identifiers explicit and aligned with existing schema fields (for example, transcript/chunk timestamp fields).
+- Name CRUD helpers by aggregate and action for readability.
+
+# Data Integrity and Error Handling
+
+- Persist intermediate artifacts required by extraction flow (transcripts, chunks, labels, results) per `docs/build-spec.md`.
+- Preserve traceability links from final outputs to transcript chunks/timestamps.
+- Keep source and translated transcript data separate fields.
+- Ensure DB writes in job pipelines are consistent with status/progress updates in `backend/app/services/jobs/`.

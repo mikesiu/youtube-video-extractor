@@ -1,0 +1,25 @@
+---
+description: Backend naming, route/service boundaries, and exception conventions.
+globs:
+  - backend/app/**/*.py
+---
+
+# Backend Patterns
+
+- Keep route files in `backend/app/api/` thin: validate input, call services, shape HTTP responses.
+- Put business logic in `backend/app/services/`; keep reusable helpers in `backend/app/utils/`.
+- Use dependency-injected DB sessions from `backend/app/dependencies.py` rather than ad hoc session creation.
+- Keep provider/registry architecture for swappable ASR/LLM engines in `backend/app/services/asr/` and `backend/app/services/llm/`.
+
+# Naming Conventions
+
+- Use snake_case for modules, functions, and variables.
+- Use PascalCase for classes and Pydantic/ORM model names.
+- Add type hints for public functions and service interfaces.
+
+# Error Handling
+
+- Raise `HTTPException` for request/response boundary errors in route handlers.
+- Use typed/domain exceptions from `backend/app/core/exceptions.py` in service flows where appropriate.
+- Log operational failures with structured context via `backend/app/core/logging.py`; avoid vague error messages.
+- For background jobs in `backend/app/services/jobs/`, record failure state/progress updates before propagating fatal errors.

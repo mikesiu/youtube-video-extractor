@@ -25,7 +25,9 @@ def submit_transcription(
         youtube_video_id=parsed.video_id,
         source_url=parsed.normalized_url,
     )
-    job = crud_jobs.create_transcription_job(db, video.id)
+    job = crud_jobs.create_transcription_job(
+        db, video.id, asr_engine=body.asr_engine
+    )
     dispatch_transcription_job(job.id)
     return schemas.TranscriptQueuedResponse(transcript_job_id=job.id)
 

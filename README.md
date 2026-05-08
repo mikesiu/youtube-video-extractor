@@ -12,10 +12,13 @@ These must be installed on your machine before running the backend:
 |---|---|---|
 | **Python 3.11+** | Backend runtime | [python.org](https://www.python.org) |
 | **ffmpeg** | Audio conversion (to 16kHz mono WAV) | `sudo apt install ffmpeg` / `brew install ffmpeg` |
+| **Deno** | JS runtime for yt-dlp when fetching YouTube media | [deno.land](https://deno.land) (`curl -fsSL https://deno.land/install.sh \| sh`) or `sudo apt install deno` where available — ensure `deno` is on your `PATH` for the RQ worker |
 | **Ollama** | Local LLM serving | [ollama.ai](https://ollama.ai) |
 | **Redis** | Job queue and caching | `sudo apt install redis-server` / `brew install redis` |
 
 > ffmpeg is required for any job that uses speech-to-text (ASR). It must be on your `PATH`.
+
+> **YouTube / yt-dlp:** Without Deno on the `PATH` of the **transcription RQ worker**, yt-dlp may warn that no JS runtime is available; captions often still work, but the WhisperX fallback can miss some audio formats on newer or restricted videos. The backend passes `remote_components=["ejs:github"]` so yt-dlp can fetch the JS challenge solver on demand. **`curl-cffi` is pinned below version 0.15** (see `requirements.txt`): newer `curl_cffi` releases are unsupported by yt-dlp until upstream adds them, otherwise impersonation silently falls back.
 
 ### Python dependencies
 
@@ -23,6 +26,8 @@ These must be installed on your machine before running the backend:
 cd backend
 pip install -r requirements.txt
 ```
+
+This installs `curl-cffi` in a yt-dlp-compatible version range so YouTube impersonation works.
 
 **WhisperX (M1) and ROCm:** On AMD GPUs under WSL/Ubuntu, install the ROCm PyTorch wheel first using `backend/requirements-rocm.txt`, then install the rest with `pip install --no-deps -r requirements.txt` so WhisperX does not pull a CUDA-only `torch`. Set `HSA_OVERRIDE_GFX_VERSION` if your GFX version is unsupported. PyAnnote VAD may require accepting model terms on Hugging Face and setting `HF_TOKEN`; if PyAnnote fails to load, the worker falls back to Silero VAD.
 

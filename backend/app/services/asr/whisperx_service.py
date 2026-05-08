@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from pathlib import Path
 
@@ -31,7 +32,22 @@ class WhisperXAsrProvider(AsrProvider):
         model_name = settings.whisperx_model_size
         primary_vad = settings.whisperx_vad_method
 
+        wav_bytes = audio_path.stat().st_size if audio_path.is_file() else 0
+        logger.info(
+            "whisperx_start audio=%s bytes=%d device=%s model=%s compute=%s vad=%s",
+            audio_path.name,
+            wav_bytes,
+            device,
+            model_name,
+            compute_type,
+            primary_vad,
+        )
+
+        t0 = time.perf_counter()
         audio = whisperx.load_audio(str(audio_path))
+        logger.info("whisperx_load_audio done elapsed_s=%.2f", time.perf_counter() - t0)
+
+        t1 = time.perf_counter()
         model = _load_whisperx_model(
             whisperx,
             model_name=model_name,
@@ -41,19 +57,39 @@ class WhisperXAsrProvider(AsrProvider):
             primary_vad=primary_vad,
             chunk_size=chunk_size,
         )
+        logger.info(
+            "whisperx_load_model done elapsed_s=%.2f (first job may download weights)",
+            time.perf_counter() - t1,
+        )
+
+        t2 = time.perf_counter()
         result = model.transcribe(
             audio,
             batch_size=batch_size,
             chunk_size=chunk_size,
             language=language,
         )
+        logger.info(
+            "whisperx_transcribe done elapsed_s=%.2f raw_segments=%d",
+            time.perf_counter() - t2,
+            len(result.get("segments") or []),
+        )
+
         align_language = result.get("language") or language or "en"
         align_name = settings.whisperx_align_model.strip() or None
+        t3 = time.perf_counter()
         align_model, align_meta = whisperx.load_align_model(
             language_code=align_language,
             device=device,
             model_name=align_name,
         )
+        logger.info(
+            "whisperx_load_align_model done lang=%s elapsed_s=%.2f",
+            align_language,
+            time.perf_counter() - t3,
+        )
+
+        t4 = time.perf_counter()
         aligned = whisperx.align(
             result["segments"],
             align_model,
@@ -61,6 +97,12 @@ class WhisperXAsrProvider(AsrProvider):
             audio,
             device,
             return_char_alignments=False,
+        )
+        logger.info(
+            "whisperx_align done elapsed_s=%.2f aligned_segments=%d total_elapsed_s=%.2f",
+            time.perf_counter() - t4,
+            len(aligned.get("segments") or []),
+            time.perf_counter() - t0,
         )
 
         out: list[TranscriptSegment] = []

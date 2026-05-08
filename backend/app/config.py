@@ -14,11 +14,12 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     ollama_base_url: str = "http://localhost:11434"
+    ollama_qwen_light_model: str = "qwen2.5:1.5b"
     ollama_qwen_model: str = "qwen2.5:7b-instruct"
     ollama_llama_model: str = "llama3.1:8b-instruct"
     ollama_request_timeout: int = 120
     ollama_num_ctx: int = 32768
-    default_llm_model: str = "qwen2.5-7b-instruct"
+    default_llm_model: str = "qwen2.5:1.5b"
 
     openai_api_base: str = "https://api.openai.com/v1"
     openai_gpt4o_mini_model: str = "gpt-4o-mini"
@@ -48,8 +49,8 @@ class Settings(BaseSettings):
 
     audio_cache_dir: str = "./audio_cache"
 
-    whisperx_model_size: str = "large-v2"
-    whisperx_device: str = "cuda"
+    whisperx_model_size: str = "small"
+    whisperx_device: str = "cpu"
     whisperx_compute_type: str = "float16"
     whisperx_batch_size: int = 8
     whisperx_vad_method: str = "pyannote"
@@ -57,10 +58,17 @@ class Settings(BaseSettings):
     whisperx_align_model: str = ""
     hip_visible_devices: str = ""
 
+    sensevoice_model_id: str = "iic/SenseVoiceSmall"
+    sensevoice_device: str = "cpu"
+
     model_config = {"env_file": ".env"}
 
     def ollama_logical_models(self) -> list[str]:
-        return ["qwen2.5-7b-instruct", "llama3.1-8b-instruct"]
+        return [
+            "qwen2.5:1.5b",
+            "qwen2.5-7b-instruct",
+            "llama3.1-8b-instruct",
+        ]
 
     def openai_logical_models(self) -> list[str]:
         return [

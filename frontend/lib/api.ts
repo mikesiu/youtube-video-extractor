@@ -74,6 +74,7 @@ export interface TranscriptQueuedPayload {
 
 export async function submitTranscription(payload: {
   youtube_url: string;
+  asr_engine?: "whisperx" | "sensevoice";
 }): Promise<TranscriptQueuedPayload> {
   return apiFetch<TranscriptQueuedPayload>("/api/transcripts", {
     method: "POST",

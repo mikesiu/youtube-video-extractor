@@ -1,0 +1,26 @@
+---
+description: Global project context and core invariants for youtube-video-extractor.
+alwaysApply: true
+---
+
+# Project Context
+
+- Build for local-first operation using the stack in `docs/build-spec.md`.
+- Frontend defaults: Next.js + TypeScript + Tailwind under `frontend/`.
+- Backend defaults: FastAPI + Pydantic + SQLAlchemy under `backend/app/`.
+- Queue/cache defaults: Redis + RQ for async transcription jobs.
+- Database default is SQLite for MVP unless an explicit task says otherwise.
+
+# Architecture Invariants
+
+- Keep business logic out of route handlers in `backend/app/api/`; place it in `backend/app/services/`.
+- Use provider-based design for ASR and LLM selection (`backend/app/services/asr/`, `backend/app/services/llm/`).
+- Persist intermediate artifacts and final outputs through the DB layer in `backend/app/db/`.
+- Keep request/response payloads typed and schema-driven (`backend/app/db/schemas.py`, `frontend/lib/types.ts`).
+
+# Output Quality Rules
+
+- This app produces full-transcript summaries and bounded Q&A grounded in the transcript with `[hh:mm:ss]` timestamps preserved.
+- Q&A must refuse out-of-scope questions verbatim with the sentinel sentence specified in `docs/build-spec.md`.
+- Never persist or log a user-supplied OpenAI API key.
+- Prefer concise, maintainable changes aligned with `docs/codiing-standards.md`.

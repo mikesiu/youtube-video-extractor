@@ -45,12 +45,21 @@ def update_video_metadata(
     db.commit()
 
 
-def create_transcription_job(db: Session, video_pk: str) -> TranscriptionJob:
+def create_transcription_job(
+    db: Session,
+    video_pk: str,
+    *,
+    asr_engine: str | None = None,
+) -> TranscriptionJob:
+    engine = (asr_engine or "whisperx").strip().lower()
+    if engine not in ("whisperx", "sensevoice"):
+        engine = "whisperx"
     job = TranscriptionJob(
         id=str(uuid.uuid4()),
         video_id=video_pk,
         status="queued",
         progress_pct=0,
+        asr_engine=engine,
     )
     db.add(job)
     db.commit()

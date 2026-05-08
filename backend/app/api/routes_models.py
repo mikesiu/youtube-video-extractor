@@ -10,6 +10,6 @@ router = APIRouter()
 def list_models() -> ModelListResponse:
     s = get_settings()
     return ModelListResponse(
-        asr=["whisperx"],
+        asr=["whisperx", "sensevoice"],
         llm=s.all_llm_model_ids(),
     )

@@ -21,6 +21,35 @@ class VttCue:
     text: str
 
 
+def _normalize_cue_text(s: str) -> str:
+    return " ".join(s.split())
+
+
+def _is_strict_prefix_extension(shorter: str, longer: str) -> bool:
+    """True if longer is a strict extension of shorter (YouTube rolling captions)."""
+    a = _normalize_cue_text(shorter).casefold()
+    b = _normalize_cue_text(longer).casefold()
+    if not a or len(b) <= len(a):
+        return False
+    return b.startswith(a)
+
+
+def dedupe_rolling_vtt_cues(cues: list[VttCue]) -> list[VttCue]:
+    """Drop partial cues when a later cue completes the same rolling phrase.
+
+    Auto-generated VTT often repeats an accumulating prefix; we keep one cue per
+    phrase using the earliest start time and the final (longest) text and end time.
+    """
+    result: list[VttCue] = []
+    for cue in cues:
+        start = cue.start
+        while result and _is_strict_prefix_extension(result[-1].text, cue.text):
+            start = result[-1].start
+            result.pop()
+        result.append(VttCue(start=start, end=cue.end, text=cue.text))
+    return result
+
+
 def parse_vtt(content: str) -> list[VttCue]:
     cues: list[VttCue] = []
     lines = content.replace("\r\n", "\n").split("\n")
@@ -46,4 +75,4 @@ def parse_vtt(content: str) -> list[VttCue]:
         if text:
             cues.append(VttCue(start=start, end=end, text=text))
         i += 1
-    return cues
+    return dedupe_rolling_vtt_cues(cues)

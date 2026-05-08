@@ -6,6 +6,8 @@ import yt_dlp
 
 from ...core.logging import get_logger
 
+from .ytdlp_common import merge_ytdlp_opts
+
 logger = get_logger(__name__)
 
 _WAV_SUFFIX = ".wav"
@@ -66,14 +68,18 @@ def _download_raw(video_id: str, output_dir: Path) -> Path:
     url = f"https://www.youtube.com/watch?v={video_id}"
     outtmpl = str(output_dir / f"{video_id}.%(ext)s")
 
-    ydl_opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "format": "bestaudio/best",
-        "outtmpl": outtmpl,
-        # No post-processing — conversion is handled by _convert_to_wav
-        "postprocessors": [],
-    }
+    ydl_opts = merge_ytdlp_opts(
+        {
+            "quiet": True,
+            "noprogress": True,
+            "no_warnings": True,
+            "format": "bestaudio/best",
+            "outtmpl": outtmpl,
+            # No post-processing — conversion is handled by _convert_to_wav
+            "postprocessors": [],
+        },
+        throttle_requests=True,
+    )
 
     logger.info("Downloading audio for video_id=%s", video_id)
     try:
@@ -117,7 +123,12 @@ def _convert_to_wav(src: Path, dst: Path) -> None:
     ]
     logger.info("Converting %s -> %s", src.name, dst.name)
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
     if result.returncode != 0:
         raise AudioDownloadError(
             f"ffmpeg conversion failed for {src.name!r}:\n{result.stderr}"

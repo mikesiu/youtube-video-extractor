@@ -20,10 +20,11 @@ def test_models(client):
     response = client.get("/api/models")
     assert response.status_code == 200
     data = response.json()
-    assert data["asr"] == ["whisperx"]
-    assert data["llm"][0] == "qwen2.5-7b-instruct"
+    assert data["asr"] == ["whisperx", "sensevoice"]
+    assert data["llm"][0] == "qwen2.5:1.5b"
+    assert "qwen2.5-7b-instruct" in data["llm"]
     assert "openai/gpt-4o-mini" in data["llm"]
-    assert len(data["llm"]) == 5
+    assert len(data["llm"]) == 6
 
 
 def test_results_endpoint_removed(client):

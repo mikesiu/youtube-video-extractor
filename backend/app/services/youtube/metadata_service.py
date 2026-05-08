@@ -5,6 +5,8 @@ import yt_dlp
 
 from ...core.logging import get_logger
 
+from .ytdlp_common import merge_ytdlp_opts
+
 logger = get_logger(__name__)
 
 
@@ -28,11 +30,9 @@ def fetch_metadata(video_id: str) -> VideoMetadata:
     Raises MetadataFetchError on failure.
     """
     url = f"https://www.youtube.com/watch?v={video_id}"
-    ydl_opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "skip_download": True,
-    }
+    ydl_opts = merge_ytdlp_opts(
+        {"quiet": True, "no_warnings": True, "skip_download": True}
+    )
 
     logger.info("Fetching metadata for video_id=%s", video_id)
     try:

@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import AsrEnginePicker, {
+  type AsrEngineId,
+} from "@/components/AsrEnginePicker";
 import JobProgressPanel from "@/components/JobProgressPanel";
 import ModelPicker from "@/components/ModelPicker";
 import ScriptViewer from "@/components/ScriptViewer";
@@ -20,6 +23,14 @@ import type { TranscriptionJobStatus, TranscriptResponse } from "@/lib/types";
 
 type Phase = "idle" | "submitting" | "polling" | "ready" | "error";
 
+/** Ensures this tag appears in Local (Ollama); listed first when merged. */
+const EXTRA_OLLAMA_MODEL_IDS: string[] = ["qwen2.5:1.5b"];
+
+function mergeLlmModelList(apiModels: string[]): string[] {
+  const rest = apiModels.filter((id) => !EXTRA_OLLAMA_MODEL_IDS.includes(id));
+  return [...EXTRA_OLLAMA_MODEL_IDS, ...rest];
+}
+
 function pickDefaultLocalModel(models: string[]): string {
   const local = models.filter((id) => !id.startsWith("openai/"));
   const preferred = local.find((id) => id.includes("qwen"));
@@ -38,6 +49,8 @@ export default function Home() {
   const cancelPollRef = useRef<(() => void) | null>(null);
 
   const [llmModels, setLlmModels] = useState<string[]>([]);
+  const [asrEngines, setAsrEngines] = useState<string[]>([]);
+  const [asrEngine, setAsrEngine] = useState<AsrEngineId>("whisperx");
   const [modelId, setModelId] = useState("");
   const [openaiKey, setOpenaiKey] = useState("");
   const [summaryMarkdown, setSummaryMarkdown] = useState<string | null>(null);
@@ -53,14 +66,20 @@ export default function Home() {
     void fetchModels()
       .then((m) => {
         if (cancelled) return;
-        setLlmModels(m.llm);
+        const llm = mergeLlmModelList(m.llm);
+        setLlmModels(llm);
+        setAsrEngines(m.asr);
         setModelId((prev) =>
-          prev && m.llm.includes(prev) ? prev : pickDefaultLocalModel(m.llm)
+          prev && llm.includes(prev) ? prev : pickDefaultLocalModel(llm)
+        );
+        setAsrEngine((prev) =>
+          m.asr.includes(prev) ? prev : "whisperx"
         );
       })
       .catch(() => {
         if (cancelled) return;
         setLlmModels([]);
+        setAsrEngines([]);
       });
     return () => {
       cancelled = true;
@@ -109,7 +128,10 @@ export default function Home() {
       setPhase("submitting");
 
       try {
-        const res = await submitTranscription({ youtube_url: trimmed });
+        const res = await submitTranscription({
+          youtube_url: trimmed,
+          asr_engine: asrEngine,
+        });
         setJobId(res.transcript_job_id);
         setPhase("polling");
       } catch (err) {
@@ -119,7 +141,7 @@ export default function Home() {
         );
       }
     },
-    [url, clearAnalysis]
+    [url, clearAnalysis, asrEngine]
   );
 
   useEffect(() => {
@@ -227,9 +249,20 @@ export default function Home() {
         YouTube transcript
       </h1>
       <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-        Paste a YouTube URL. We fetch captions when available, otherwise run
-        WhisperX on the audio (see backend setup).
+        Paste a YouTube URL. We use YouTube captions when available; otherwise
+        we download audio and transcribe with the ASR engine you choose below.
       </p>
+
+      {asrEngines.length > 0 ? (
+        <div className="mt-4">
+          <AsrEnginePicker
+            engines={asrEngines}
+            value={asrEngine}
+            onChange={setAsrEngine}
+            disabled={busy}
+          />
+        </div>
+      ) : null}
 
       <form onSubmit={onSubmit} className="mt-6 flex flex-col gap-3 sm:flex-row">
         <input

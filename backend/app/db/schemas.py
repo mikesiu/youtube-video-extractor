@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -13,6 +13,7 @@ class ModelListResponse(BaseModel):
 
 class TranscriptCreateRequest(BaseModel):
     youtube_url: str = Field(..., min_length=1)
+    asr_engine: Literal["whisperx", "sensevoice"] = "whisperx"
 
 
 class TranscriptQueuedResponse(BaseModel):

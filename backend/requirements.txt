@@ -2,6 +2,7 @@ annotated-doc==0.0.4
 redis>=5.0.0
 rq>=1.16.0
 yt-dlp>=2024.1.0
+curl-cffi>=0.10,<0.15
 annotated-types==0.7.0
 anyio==4.13.0
 certifi==2026.2.25
@@ -28,5 +29,6 @@ typing-inspection==0.4.2
 typing_extensions==4.15.0
 uvicorn==0.43.0
 whisperx>=3.1.0
+funasr>=1.0.0
 tiktoken>=0.7.0
 rank-bm25>=0.2.2

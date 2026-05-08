@@ -25,10 +25,15 @@ export interface TranscriptVideo {
 }
 
 /** GET /api/transcripts/{job_id} when ready */
+export type TranscriptSource =
+  | "youtube_captions"
+  | "whisperx"
+  | "sensevoice";
+
 export interface TranscriptResponse {
   transcript_id: string;
   video: TranscriptVideo;
-  source: "youtube_captions" | "whisperx";
+  source: TranscriptSource;
   language: string | null;
   segments: TranscriptSegment[];
 }

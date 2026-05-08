@@ -2,13 +2,13 @@
 
 import type { FC } from "react";
 import { useCallback, useMemo, useState } from "react";
-import type { TranscriptSegment } from "@/lib/types";
+import type { TranscriptSegment, TranscriptSource } from "@/lib/types";
 
 export interface ScriptViewerProps {
   segments: TranscriptSegment[];
   videoTitle?: string;
   videoChannel?: string;
-  source: "youtube_captions" | "whisperx";
+  source: TranscriptSource;
 }
 
 function formatTotalDuration(seconds: number): string {
@@ -22,8 +22,30 @@ function formatTotalDuration(seconds: number): string {
   return `${m}:${String(r).padStart(2, "0")}`;
 }
 
-function sourceLabel(source: ScriptViewerProps["source"]): string {
-  return source === "youtube_captions" ? "YouTube captions" : "WhisperX";
+function sourceHeadline(source: TranscriptSource): string {
+  if (source === "youtube_captions") return "YouTube captions";
+  if (source === "sensevoice") return "SenseVoice";
+  return "WhisperX";
+}
+
+function sourceDescription(source: TranscriptSource): string {
+  if (source === "youtube_captions") {
+    return "Subtitles from the video — no separate speech-to-text step.";
+  }
+  if (source === "sensevoice") {
+    return "Transcribed from downloaded audio using SenseVoice (FunASR).";
+  }
+  return "Transcribed from downloaded audio using WhisperX.";
+}
+
+function sourceIndicatorClass(source: TranscriptSource): string {
+  if (source === "youtube_captions") {
+    return "border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-800/80 dark:bg-emerald-950/35 dark:text-emerald-100";
+  }
+  if (source === "sensevoice") {
+    return "border-violet-200 bg-violet-50 text-violet-950 dark:border-violet-800/80 dark:bg-violet-950/35 dark:text-violet-100";
+  }
+  return "border-sky-200 bg-sky-50 text-sky-950 dark:border-sky-800/80 dark:bg-sky-950/35 dark:text-sky-100";
 }
 
 const ScriptViewer: FC<ScriptViewerProps> = ({
@@ -60,13 +82,6 @@ const ScriptViewer: FC<ScriptViewerProps> = ({
             {title}
           </h2>
           <span className="text-zinc-400 dark:text-zinc-500">·</span>
-          <span
-            className="inline-flex items-center rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-            title="Transcript source"
-          >
-            {sourceLabel(source)}
-          </span>
-          <span className="text-zinc-400 dark:text-zinc-500">·</span>
           <span className="text-sm text-zinc-600 dark:text-zinc-400">
             {segments.length} segments
           </span>
@@ -75,8 +90,27 @@ const ScriptViewer: FC<ScriptViewerProps> = ({
             {formatTotalDuration(totalEnd)} total
           </span>
         </div>
+
+        <div
+          className={`mt-3 rounded-lg border px-3 py-2.5 ${sourceIndicatorClass(source)}`}
+          role="status"
+          aria-label={`Transcript source: ${sourceHeadline(source)}`}
+        >
+          <p className="text-xs font-semibold uppercase tracking-wide opacity-80">
+            Transcript source
+          </p>
+          <p className="mt-0.5 text-sm font-semibold leading-snug">
+            {source === "youtube_captions"
+              ? "YouTube captions"
+              : `Speech-to-text · ${sourceHeadline(source)}`}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed opacity-90">
+            {sourceDescription(source)}
+          </p>
+        </div>
+
         {videoChannel ? (
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+          <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
             {videoChannel}
           </p>
         ) : null}

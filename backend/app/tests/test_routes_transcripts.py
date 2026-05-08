@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -48,6 +48,25 @@ def test_post_transcripts_queues_job(mock_dispatch, client_override_db):
     assert "transcript_job_id" in data
     assert data["status"] == "queued"
     mock_dispatch.assert_called_once()
+
+
+@patch("app.api.routes_transcripts.dispatch_transcription_job")
+def test_post_transcripts_persists_asr_engine(mock_dispatch, client_override_db):
+    client, SessionFactory = client_override_db
+    mock_dispatch.return_value = None
+    resp = client.post(
+        "/api/transcripts",
+        json={
+            "youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "asr_engine": "sensevoice",
+        },
+    )
+    assert resp.status_code == 200
+    job_id = resp.json()["transcript_job_id"]
+    session = SessionFactory()
+    job = session.query(models.TranscriptionJob).filter_by(id=job_id).one()
+    assert job.asr_engine == "sensevoice"
+    session.close()
 
 
 def test_post_transcripts_invalid_url(client_override_db):

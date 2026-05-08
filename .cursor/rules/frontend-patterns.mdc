@@ -1,0 +1,26 @@
+---
+description: Frontend naming, API boundary, and error-handling conventions.
+globs:
+  - frontend/app/**/*.{ts,tsx}
+  - frontend/components/**/*.{ts,tsx}
+  - frontend/lib/**/*.ts
+---
+
+# Frontend Patterns
+
+- Keep UI components presentational where possible in `frontend/components/`.
+- Use typed props and shared API/domain types from `frontend/lib/types.ts`.
+- Route all business API calls through `frontend/lib/api.ts`; avoid ad hoc raw `fetch` in pages/components.
+- Keep page orchestration/state transitions in `frontend/app/` clear and minimal.
+
+# Naming Conventions
+
+- Use PascalCase filenames for React components (for example, files in `frontend/components/`).
+- Use descriptive camelCase for variables/functions and explicit type names for payload shapes.
+- Do not duplicate backend contract types across multiple files; centralize in `frontend/lib/types.ts`.
+
+# Error Handling
+
+- Normalize network/API errors in `frontend/lib/api.ts` and surface user-safe messages in the UI.
+- Treat polling/transient failures explicitly and preserve a deterministic status state machine.
+- Do not swallow errors silently; set clear UI failure state when recovery is not possible.

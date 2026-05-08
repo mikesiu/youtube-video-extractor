@@ -41,6 +41,7 @@ class TranscriptionJob(Base):
     source = Column(String, nullable=True)
     language = Column(String, nullable=True)
     transcript_id = Column(String, ForeignKey("transcripts.id"), nullable=True)
+    asr_engine = Column(String, nullable=True, default="whisperx")
     error_message = Column(Text, nullable=True)
     warning_message = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)

@@ -11,6 +11,11 @@ def test_ollama_model_returns_ollama_provider():
     assert isinstance(p, OllamaSummarizeProvider)
 
 
+def test_ollama_light_model_returns_ollama_provider():
+    p = get_summarize_provider("qwen2.5:1.5b", None)
+    assert isinstance(p, OllamaSummarizeProvider)
+
+
 def test_openai_model_without_key_raises():
     with pytest.raises(MissingApiKeyError):
         get_summarize_provider("openai/gpt-4o-mini", None)
