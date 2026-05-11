@@ -3,7 +3,12 @@ from sqlalchemy.orm import Session
 
 from ..db import schemas
 from ..dependencies import get_db
-from ..services.llm_v2.exceptions import MissingApiKeyError, UnknownModelError
+from ..services.llm_v2.exceptions import (
+    MissingApiKeyError,
+    OpenAiUpstreamError,
+    UnknownModelError,
+    http_status_for_openai_upstream,
+)
 from ..services.qa.errors import TranscriptTooLongError
 from ..services.qa.qa_service import ask_transcript
 from ..services.summarization.errors import TranscriptNotFoundError
@@ -27,6 +32,7 @@ def post_qa(
             question=body.question,
             model_id=body.model_id,
             openai_api_key=body.openai_api_key,
+            openai_api_base=body.openai_api_base,
         )
     except TranscriptNotFoundError:
         raise HTTPException(status_code=404, detail="transcript_not_found") from None
@@ -41,6 +47,15 @@ def post_qa(
                 "code": "transcript_too_long",
                 "estimated_prompt_tokens": exc.estimated_prompt_tokens,
                 "limit": exc.limit,
+            },
+        ) from None
+    except OpenAiUpstreamError as exc:
+        raise HTTPException(
+            status_code=http_status_for_openai_upstream(exc.status_code),
+            detail={
+                "code": "openai_upstream_error",
+                "openai_status": exc.status_code,
+                "message": exc.message,
             },
         ) from None
 

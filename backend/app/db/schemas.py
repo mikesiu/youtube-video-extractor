@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ModelListResponse(BaseModel):
@@ -55,6 +55,23 @@ class TranscriptDetailResponse(BaseModel):
 class SummarizeRequest(BaseModel):
     model_id: str = Field(..., min_length=1)
     openai_api_key: Optional[str] = None
+    openai_api_base: Optional[str] = None
+
+    @field_validator("openai_api_base")
+    @classmethod
+    def normalize_openai_base(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = str(v).strip().rstrip("/")
+        if not s:
+            return None
+        if not (s.startswith("https://") or s.startswith("http://127.") or s.startswith("http://localhost")):
+            raise ValueError(
+                "openai_api_base must be https:// or http://127.* / http://localhost"
+            )
+        if len(s) > 2048:
+            raise ValueError("openai_api_base too long")
+        return s
 
 
 class SummarizeResponse(BaseModel):
@@ -78,6 +95,23 @@ class QaRequest(BaseModel):
     question: str = Field(..., min_length=1)
     model_id: str = Field(..., min_length=1)
     openai_api_key: Optional[str] = None
+    openai_api_base: Optional[str] = None
+
+    @field_validator("openai_api_base")
+    @classmethod
+    def normalize_openai_base_qa(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = str(v).strip().rstrip("/")
+        if not s:
+            return None
+        if not (s.startswith("https://") or s.startswith("http://127.") or s.startswith("http://localhost")):
+            raise ValueError(
+                "openai_api_base must be https:// or http://127.* / http://localhost"
+            )
+        if len(s) > 2048:
+            raise ValueError("openai_api_base too long")
+        return s
 
 
 class QaTokenUsage(BaseModel):

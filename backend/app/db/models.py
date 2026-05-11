@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text, text
 from sqlalchemy.orm import relationship
 
 from .session import Base
@@ -16,6 +16,9 @@ class Video(Base):
 
     id = Column(String, primary_key=True, default=_new_id)
     video_id = Column(String, unique=True, nullable=False, index=True)
+    source_kind = Column(
+        String, nullable=False, default="youtube", server_default=text("'youtube'")
+    )
     source_url = Column(String, nullable=False)
     title = Column(String, nullable=True)
     channel_name = Column(String, nullable=True)

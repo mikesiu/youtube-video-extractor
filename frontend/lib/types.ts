@@ -72,3 +72,28 @@ export interface QaResponsePayload {
   refused: boolean;
   retrieval_used: boolean;
 }
+
+/** One Q&A turn shown in {@link QaPanel} and export builders. */
+export interface QaHistoryEntry {
+  id: string;
+  question: string;
+  answer: string;
+  refused: boolean;
+  retrievalUsed: boolean;
+  model_id: string;
+}
+
+/** Browser + optional server-sync credential vault (OpenAI-compatible BYOK today). */
+export interface ApiCredentialProfile {
+  id: string;
+  name: string;
+  providerType: string;
+  apiKey: string;
+  baseUrl?: string | null;
+}
+
+export interface CredentialsVaultFile {
+  version: 1;
+  profiles: ApiCredentialProfile[];
+  defaultOpenAiProfileId: string | null;
+}

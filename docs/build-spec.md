@@ -34,7 +34,7 @@ Output is grounded in the transcript with `[hh:mm:ss]` timestamps preserved. Q&A
 - Use background jobs for transcription. Summary and Q&A are short request/response handlers (no job queue).
 - Persist transcripts and summaries through the DB layer. Q&A is stateless.
 - Build typed schemas for every request and response.
-- Frontend never stores the OpenAI API key. Backend never logs or persists it.
+- BYOK OpenAI: the API key may be kept in a **browser local vault** (localStorage) and optional JSON import/export, or synced to a **server-side JSON file** when `USER_CREDENTIALS_FILENAME` is set (see README). Keys are still **never written to the app database** or application logs; request bodies remain redacted in logging.
 - Make the MVP work locally first.
 
 ## High-level flow
@@ -333,7 +333,7 @@ New DB table `summaries`:
 API:
 
 - `POST /api/transcripts/{transcript_id}/summarize`
-  body: `{ "model_id": "qwen2.5-7b-instruct", "openai_api_key": null|"sk-..." }`
+  body: `{ "model_id": "qwen2.5-7b-instruct", "openai_api_key": null|"sk-...", "openai_api_base": null|"https://api.openai.com/v1" }` (optional `openai_api_base` overrides server default for OpenAI-compatible endpoints only)
   response: `{ "summary_id": "...", "content": "...", "model_id": "...", "cached": true|false }`
   Errors:
   - `400 missing_api_key` when an `openai/*` model is selected without a key
@@ -348,7 +348,8 @@ Security:
 
 Frontend additions:
 
-- `frontend/components/ModelPicker.tsx` — radio cards for the two Ollama models + an OpenAI section that reveals an API-key password input when an OpenAI model is selected. Key kept in `useState` only; not in `localStorage` or `sessionStorage`.
+- `frontend/components/ModelPicker.tsx` — radio cards for Ollama + OpenAI logical models.
+- Settings dialog: generic credential profiles (CRUD), localStorage persistence, JSON import/export; optional sync to server credentials file when configured.
 - `frontend/components/SummarizeButton.tsx` and `frontend/components/SummaryPanel.tsx` (renders markdown).
 - `frontend/lib/api.ts` adds `requestSummary({ transcriptId, modelId, openaiApiKey })`.
 
@@ -413,7 +414,7 @@ Refusal handling:
 #### API
 
 - `POST /api/transcripts/{transcript_id}/qa`
-  body: `{ "question": "...", "model_id": "...", "openai_api_key": null|"sk-..." }`
+  body: `{ "question": "...", "model_id": "...", "openai_api_key": null|"sk-...", "openai_api_base": null|string }`
   response: `{ "answer": "...", "model_id": "...", "token_usage": { "input": 1234, "output": 56 } | null, "refused": true|false }`
   - `refused` is true when `answer == "The video does not contain this information."`.
   - Same error codes as `/summarize` plus `422 transcript_too_long`.
@@ -444,12 +445,15 @@ POST   /api/transcripts                             body { youtube_url }
 GET    /api/transcripts/{job_id}/status             -> { status, stage, progress_pct, error_message?, warning? }
 GET    /api/transcripts/{job_id}                    -> { transcript_id, video, source, language, segments[] }
 
-POST   /api/transcripts/{transcript_id}/summarize   body { model_id, openai_api_key? }
+POST   /api/transcripts/{transcript_id}/summarize   body { model_id, openai_api_key?, openai_api_base? }
                                                     -> { summary_id, content, model_id, cached }
 GET    /api/summaries/{summary_id}                  -> { content, model_id, created_at }
 
-POST   /api/transcripts/{transcript_id}/qa          body { question, model_id, openai_api_key? }
+POST   /api/transcripts/{transcript_id}/qa          body { question, model_id, openai_api_key?, openai_api_base? }
                                                     -> { answer, model_id, token_usage?, refused }
+
+GET    /api/user-credentials                         -> JSON blob (503 if server file sync disabled)
+PUT    /api/user-credentials                         body: same JSON blob (disabled if not configured)
 ```
 
 ## Database schema (after M1–M4)

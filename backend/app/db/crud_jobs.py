@@ -18,7 +18,35 @@ def get_or_create_video_for_youtube(
     video = Video(
         id=str(uuid.uuid4()),
         video_id=youtube_video_id,
+        source_kind="youtube",
         source_url=source_url,
+    )
+    db.add(video)
+    db.commit()
+    db.refresh(video)
+    return video
+
+
+def get_or_create_video_for_upload(
+    db: Session,
+    *,
+    content_sha256_hex: str,
+    original_filename: str,
+) -> Video:
+    logical_id = f"upload_{content_sha256_hex}"
+    row = db.query(Video).filter(Video.video_id == logical_id).first()
+    if row:
+        row.title = original_filename or row.title
+        db.commit()
+        db.refresh(row)
+        return row
+    pk = str(uuid.uuid4())
+    video = Video(
+        id=pk,
+        video_id=logical_id,
+        source_kind="upload",
+        source_url=f"upload://{pk}",
+        title=original_filename or None,
     )
     db.add(video)
     db.commit()

@@ -13,6 +13,7 @@ class TestStageMap:
             "validating",
             "fetching_metadata",
             "fetching_transcript",
+            "transcribing",
             "normalizing",
             "persisting_transcript",
         }

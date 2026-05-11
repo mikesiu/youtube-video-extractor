@@ -36,6 +36,46 @@ def test_summarize_transcript_not_found():
         assert r.status_code == 404
 
 
+def test_summarize_openai_upstream_429():
+    with patch(
+        "app.api.routes_summarize.summarize_transcript",
+    ) as mock_sum:
+        from app.services.llm_v2.exceptions import OpenAiUpstreamError
+
+        mock_sum.side_effect = OpenAiUpstreamError(
+            status_code=429,
+            message="Rate limit exceeded",
+        )
+        client = TestClient(app)
+        r = client.post(
+            "/api/transcripts/t1/summarize",
+            json={"model_id": "openai/gpt-4o-mini", "openai_api_key": "sk-x"},
+        )
+    assert r.status_code == 429
+    body = r.json()["detail"]
+    assert body["code"] == "openai_upstream_error"
+    assert body["openai_status"] == 429
+    assert "Rate limit" in body["message"]
+
+
+def test_summarize_openai_upstream_503_maps_to_502():
+    with patch(
+        "app.api.routes_summarize.summarize_transcript",
+    ) as mock_sum:
+        from app.services.llm_v2.exceptions import OpenAiUpstreamError
+
+        mock_sum.side_effect = OpenAiUpstreamError(
+            status_code=503,
+            message="Service unavailable",
+        )
+        client = TestClient(app)
+        r = client.post(
+            "/api/transcripts/t1/summarize",
+            json={"model_id": "openai/gpt-4o-mini", "openai_api_key": "sk-x"},
+        )
+    assert r.status_code == 502
+
+
 @patch("app.api.routes_summarize.summarize_transcript")
 def test_summarize_success(mock_sum):
     from app.services.summarization.summarize_service import SummarizeOutcome

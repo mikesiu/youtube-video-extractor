@@ -36,6 +36,13 @@ def _sqlite_add_missing_columns(conn) -> None:
                 "ADD COLUMN asr_engine VARCHAR DEFAULT 'whisperx'"
             )
         )
+    vcols = {row[1] for row in conn.execute(text("PRAGMA table_info(videos)")).fetchall()}
+    if "source_kind" not in vcols:
+        conn.execute(
+            text(
+                "ALTER TABLE videos ADD COLUMN source_kind VARCHAR DEFAULT 'youtube'"
+            )
+        )
 
 
 def init_db() -> None:

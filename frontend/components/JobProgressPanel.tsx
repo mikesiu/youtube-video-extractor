@@ -11,6 +11,7 @@ const STAGE_LABELS: Record<string, string> = {
   validating: "Validating request",
   fetching_metadata: "Fetching video metadata",
   fetching_transcript: "Fetching transcript",
+  transcribing: "Transcribing audio",
   normalizing: "Normalizing transcript",
   persisting_transcript: "Saving transcript",
   ready: "Complete",

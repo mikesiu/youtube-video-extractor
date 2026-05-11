@@ -28,6 +28,16 @@ def test_openai_model_with_key_returns_openai_provider():
     assert isinstance(p, OpenAiSummarizeProvider)
 
 
+def test_openai_model_with_custom_base():
+    p = get_summarize_provider(
+        "openai/gpt-4o-mini",
+        "sk-test-key-for-unit-test",
+        openai_api_base="https://example.invalid/v1",
+    )
+    assert isinstance(p, OpenAiSummarizeProvider)
+    assert p._api_base == "https://example.invalid/v1"
+
+
 def test_unknown_model_raises():
     with pytest.raises(UnknownModelError):
         get_summarize_provider("unknown/model", None)

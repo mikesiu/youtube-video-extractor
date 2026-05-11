@@ -57,7 +57,7 @@ If anything conflicts with assumptions, follow `docs/build-spec.md`.
 - Summarization and Q&A are short request/response handlers (no job queue)
 - Save transcripts and summaries through the DB layer; Q&A is stateless
 - Build typed schemas for all request/response payloads
-- Frontend never stores the OpenAI API key; backend never logs or persists it
+- BYOK OpenAI keys: optional browser local vault (localStorage) + JSON file import/export; optional server-side JSON when configured. Backend never logs or persists keys in the DB; logging redacts `openai_api_key`
 - Make the MVP work locally first
 
 ## Coding standards
@@ -135,7 +135,7 @@ When frontend changes are made, verify at minimum:
 - Do not add major dependencies without explaining why
 - Ask before making architecture-wide refactors
 - Preserve `[hh:mm:ss]` timestamps in all outputs
-- Never persist or log a user-supplied OpenAI API key
+- Never persist or log a user-supplied OpenAI API key in the database or logs; local vault / configured credentials file is user-owned storage only
 
 ## Output behavior
 - Summary covers the full transcript with `[hh:mm:ss]` timestamps preserved

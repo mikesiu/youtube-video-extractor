@@ -30,6 +30,7 @@ def summarize_transcript(
     transcript_id: str,
     model_id: str,
     openai_api_key: str | None,
+    openai_api_base: str | None = None,
 ) -> SummarizeOutcome:
     settings = get_settings()
     tr = (
@@ -76,13 +77,23 @@ def summarize_transcript(
         count_tokens=count_fn,
     )
 
-    cached_row = find_cached_summary(
-        db,
-        transcript_id=transcript_id,
-        model_id=model_id,
-        prompt_version=pv,
-        is_truncated=is_trunc,
-    )
+    skip_summary_cache = False
+    if model_id.startswith("openai/"):
+        custom_base = (openai_api_base or "").strip().rstrip("/")
+        default_base = settings.openai_api_base.strip().rstrip("/")
+        skip_summary_cache = bool(
+            custom_base and custom_base != default_base
+        )
+
+    cached_row = None
+    if not skip_summary_cache:
+        cached_row = find_cached_summary(
+            db,
+            transcript_id=transcript_id,
+            model_id=model_id,
+            prompt_version=pv,
+            is_truncated=is_trunc,
+        )
     if cached_row:
         return SummarizeOutcome(
             summary_id=cached_row.id,
@@ -93,7 +104,9 @@ def summarize_transcript(
         )
 
     try:
-        provider = get_summarize_provider(model_id, openai_api_key)
+        provider = get_summarize_provider(
+            model_id, openai_api_key, openai_api_base=openai_api_base
+        )
     except MissingApiKeyError:
         raise
 

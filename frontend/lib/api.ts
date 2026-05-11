@@ -1,4 +1,5 @@
 import type {
+  CredentialsVaultFile,
   ModelListPayload,
   QaResponsePayload,
   SummarizeResponsePayload,
@@ -83,6 +84,19 @@ export async function submitTranscription(payload: {
   });
 }
 
+export async function submitTranscriptionUpload(
+  file: File,
+  asr_engine?: "whisperx" | "sensevoice"
+): Promise<TranscriptQueuedPayload> {
+  const body = new FormData();
+  body.append("file", file);
+  body.append("asr_engine", asr_engine ?? "whisperx");
+  return apiFetch<TranscriptQueuedPayload>("/api/transcripts/upload", {
+    method: "POST",
+    body,
+  });
+}
+
 export async function pollTranscriptionStatus(
   jobId: string
 ): Promise<TranscriptionJobStatus> {
@@ -106,17 +120,22 @@ export async function requestQa(payload: {
   question: string;
   modelId: string;
   openaiApiKey?: string | null;
+  openaiApiBase?: string | null;
 }): Promise<QaResponsePayload> {
   const body: {
     question: string;
     model_id: string;
     openai_api_key?: string | null;
+    openai_api_base?: string | null;
   } = {
     question: payload.question,
     model_id: payload.modelId,
   };
   if (payload.openaiApiKey?.trim()) {
     body.openai_api_key = payload.openaiApiKey.trim();
+  }
+  if (payload.openaiApiBase?.trim()) {
+    body.openai_api_base = payload.openaiApiBase.trim();
   }
   return apiFetch<QaResponsePayload>(
     `/api/transcripts/${encodeURIComponent(payload.transcriptId)}/qa`,
@@ -132,12 +151,20 @@ export async function requestSummary(payload: {
   transcriptId: string;
   modelId: string;
   openaiApiKey?: string | null;
+  openaiApiBase?: string | null;
 }): Promise<SummarizeResponsePayload> {
-  const body: { model_id: string; openai_api_key?: string | null } = {
+  const body: {
+    model_id: string;
+    openai_api_key?: string | null;
+    openai_api_base?: string | null;
+  } = {
     model_id: payload.modelId,
   };
   if (payload.openaiApiKey?.trim()) {
     body.openai_api_key = payload.openaiApiKey.trim();
+  }
+  if (payload.openaiApiBase?.trim()) {
+    body.openai_api_base = payload.openaiApiBase.trim();
   }
   return apiFetch<SummarizeResponsePayload>(
     `/api/transcripts/${encodeURIComponent(payload.transcriptId)}/summarize`,
@@ -207,4 +234,64 @@ export function startTranscriptionPoll(options: {
 
   tick();
   return { cancel };
+}
+
+export type UserCredentialsPullResult =
+  | { ok: true; data: CredentialsVaultFile }
+  | { ok: false; reason: "disabled" | "error"; message?: string };
+
+/** GET /api/user-credentials — disabled returns 503. */
+export async function pullUserCredentialsFromServer(): Promise<UserCredentialsPullResult> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}/api/user-credentials`);
+  } catch (err) {
+    return {
+      ok: false,
+      reason: "error",
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+  if (res.status === 503) return { ok: false, reason: "disabled" };
+  if (!res.ok) {
+    return {
+      ok: false,
+      reason: "error",
+      message: `HTTP ${res.status}`,
+    };
+  }
+  const data = (await res.json()) as CredentialsVaultFile;
+  return { ok: true, data };
+}
+
+export type UserCredentialsPushResult =
+  | { ok: true }
+  | { ok: false; reason: "disabled" | "error"; message?: string };
+
+export async function pushUserCredentialsToServer(
+  vault: CredentialsVaultFile
+): Promise<UserCredentialsPushResult> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}/api/user-credentials`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(vault),
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      reason: "error",
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+  if (res.status === 503) return { ok: false, reason: "disabled" };
+  if (!res.ok) {
+    return {
+      ok: false,
+      reason: "error",
+      message: `HTTP ${res.status}`,
+    };
+  }
+  return { ok: true };
 }

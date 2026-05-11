@@ -4,13 +4,9 @@ import type { FC } from "react";
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { QaHistoryEntry } from "@/lib/types";
 
-export interface QaHistoryEntry {
-  question: string;
-  answer: string;
-  refused: boolean;
-  retrievalUsed: boolean;
-}
+export type { QaHistoryEntry } from "@/lib/types";
 
 export interface QaPanelProps {
   disabled: boolean;
@@ -18,6 +14,7 @@ export interface QaPanelProps {
   error: string | null;
   entries: QaHistoryEntry[];
   onAsk: (question: string) => Promise<void>;
+  onExportEntry?: (entry: QaHistoryEntry) => void;
 }
 
 const QaPanel: FC<QaPanelProps> = ({
@@ -26,6 +23,7 @@ const QaPanel: FC<QaPanelProps> = ({
   error,
   entries,
   onAsk,
+  onExportEntry,
 }) => {
   const [question, setQuestion] = useState("");
 
@@ -84,13 +82,24 @@ const QaPanel: FC<QaPanelProps> = ({
 
       {entries.length > 0 ? (
         <ul className="mt-6 space-y-6">
-          {entries.map((e, i) => (
+          {entries.map((e) => (
             <li
-              key={`${i}-${e.question.slice(0, 24)}`}
+              key={e.id}
               className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900"
             >
-              <div className="border-b border-zinc-100 px-4 py-2 text-xs font-medium uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-                Question
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-4 py-2 dark:border-zinc-800">
+                <span className="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                  Question
+                </span>
+                {onExportEntry ? (
+                  <button
+                    type="button"
+                    onClick={() => onExportEntry(e)}
+                    className="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+                  >
+                    Export Markdown
+                  </button>
+                ) : null}
               </div>
               <p className="px-4 py-3 text-sm text-zinc-800 dark:text-zinc-200">
                 {e.question}

@@ -21,6 +21,7 @@ def openai_api_model_for(logical_id: str) -> str:
 def get_summarize_provider(
     model_id: str,
     openai_api_key: str | None,
+    openai_api_base: str | None = None,
 ):
     s = get_settings()
     if model_id in s.ollama_logical_models():
@@ -30,8 +31,10 @@ def get_summarize_provider(
         if not key:
             raise MissingApiKeyError()
         api_model = openai_api_model_for(model_id)
+        base = (openai_api_base or "").strip() or None
         return OpenAiSummarizeProvider(
             api_model=api_model,
             api_key=key,
+            api_base=base,
         )
     raise UnknownModelError(model_id)

@@ -48,6 +48,13 @@ class Settings(BaseSettings):
     qa_bm25_neighbor_radius: int = 1
 
     audio_cache_dir: str = "./audio_cache"
+    # Basename only; file is stored under audio_cache_dir. Empty = disable GET/PUT /api/user-credentials.
+    user_credentials_filename: str = "audio_cache/api_credentials.json"
+    # ASR: transcribe WAV in time windows when longer than max (reduces RAM / timeouts).
+    asr_max_wav_duration_seconds: float = 600.0
+    asr_chunk_duration_seconds: float = 600.0
+    # Multipart upload limit for POST /api/transcripts/upload (bytes).
+    max_upload_bytes: int = 2_147_483_648  # 2 GiB
 
     whisperx_model_size: str = "small"
     whisperx_device: str = "cpu"

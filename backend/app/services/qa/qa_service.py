@@ -37,6 +37,7 @@ def ask_transcript(
     question: str,
     model_id: str,
     openai_api_key: str | None,
+    openai_api_base: str | None = None,
 ) -> QaOutcome:
     settings = get_settings()
     tr = (
@@ -102,7 +103,9 @@ def ask_transcript(
             )
 
     try:
-        provider = get_summarize_provider(model_id, openai_api_key)
+        provider = get_summarize_provider(
+            model_id, openai_api_key, openai_api_base=openai_api_base
+        )
     except MissingApiKeyError:
         raise
 

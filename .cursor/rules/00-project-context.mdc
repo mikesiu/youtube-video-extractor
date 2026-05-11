@@ -22,5 +22,5 @@ alwaysApply: true
 
 - This app produces full-transcript summaries and bounded Q&A grounded in the transcript with `[hh:mm:ss]` timestamps preserved.
 - Q&A must refuse out-of-scope questions verbatim with the sentinel sentence specified in `docs/build-spec.md`.
-- Never persist or log a user-supplied OpenAI API key.
+- Never persist or log a user-supplied OpenAI API key in the DB or logs; optional user-owned local vault (browser) or credentials JSON file under `AUDIO_CACHE_DIR` when enabled.
 - Prefer concise, maintainable changes aligned with `docs/codiing-standards.md`.

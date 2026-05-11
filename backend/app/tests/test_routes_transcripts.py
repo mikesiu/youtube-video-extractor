@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -73,6 +74,49 @@ def test_post_transcripts_invalid_url(client_override_db):
     client, _ = client_override_db
     resp = client.post("/api/transcripts", json={"youtube_url": "not-a-url"})
     assert resp.status_code == 422
+
+
+@patch("app.api.routes_transcripts.dispatch_transcription_job")
+@patch(
+    "app.api.routes_transcripts.probe_media_duration_seconds", return_value=10.0
+)
+@patch("app.api.routes_transcripts.get_settings")
+def test_post_transcripts_upload_queues_job(
+    mock_settings, mock_probe, mock_dispatch, client_override_db, tmp_path
+):
+    mock_settings.return_value = SimpleNamespace(
+        audio_cache_dir=str(tmp_path),
+        max_upload_bytes=50_000_000,
+    )
+    mock_dispatch.return_value = None
+    client, SessionFactory = client_override_db
+    files = {"file": ("clip.mp4", b"x" * 800, "video/mp4")}
+    resp = client.post(
+        "/api/transcripts/upload",
+        data={"asr_engine": "whisperx"},
+        files=files,
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "transcript_job_id" in data
+    assert mock_probe.called
+    mock_dispatch.assert_called_once()
+    session = SessionFactory()
+    job = session.query(models.TranscriptionJob).filter_by(id=data["transcript_job_id"]).one()
+    assert job.video.source_kind == "upload"
+    session.close()
+
+
+def test_post_transcripts_upload_rejects_non_mp4(client_override_db, tmp_path):
+    with patch("app.api.routes_transcripts.get_settings") as m:
+        m.return_value = SimpleNamespace(
+            audio_cache_dir=str(tmp_path),
+            max_upload_bytes=50_000_000,
+        )
+        client, _ = client_override_db
+        files = {"file": ("clip.mov", b"x" * 100, "video/quicktime")}
+        resp = client.post("/api/transcripts/upload", files=files)
+        assert resp.status_code == 422
 
 
 def test_get_status_unknown_job(client_override_db):

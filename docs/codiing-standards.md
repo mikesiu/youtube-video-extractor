@@ -25,7 +25,7 @@
 - Every output preserves `[hh:mm:ss]` timestamps from the transcript
 - Q&A must refuse out-of-scope questions verbatim with the sentinel sentence in `docs/build-spec.md`
 - Keep provider interfaces (ASR, LLM) swappable
-- Never persist or log a user-supplied OpenAI API key
+- Never persist or log a user-supplied OpenAI API key in the DB or application logs; user-owned localStorage / credentials file is allowed when documented
 - Save transcripts and summaries through the DB layer; Q&A is stateless
 
 ## Before finishing a task

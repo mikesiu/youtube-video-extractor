@@ -1,14 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsrEnginePicker, {
   type AsrEngineId,
 } from "@/components/AsrEnginePicker";
 import JobProgressPanel from "@/components/JobProgressPanel";
+import CredentialsSettingsDialog from "@/components/CredentialsSettingsDialog";
 import ModelPicker from "@/components/ModelPicker";
+import MarkdownExportBar from "@/components/MarkdownExportBar";
 import ScriptViewer from "@/components/ScriptViewer";
 import QaPanel from "@/components/QaPanel";
-import type { QaHistoryEntry } from "@/components/QaPanel";
 import SummaryPanel from "@/components/SummaryPanel";
 import VideoMetadataCard from "@/components/VideoMetadataCard";
 import {
@@ -18,8 +19,22 @@ import {
   requestSummary,
   startTranscriptionPoll,
   submitTranscription,
+  submitTranscriptionUpload,
 } from "@/lib/api";
-import type { TranscriptionJobStatus, TranscriptResponse } from "@/lib/types";
+import { loadCredentialsVault } from "@/lib/credentialsStore";
+import {
+  buildQaMarkdownAll,
+  buildQaMarkdownSingle,
+  buildSummaryMarkdown,
+  buildTranscriptMarkdown,
+  downloadMarkdownFile,
+  transcriptExportBasename,
+} from "@/lib/exportMarkdown";
+import type {
+  QaHistoryEntry,
+  TranscriptionJobStatus,
+  TranscriptResponse,
+} from "@/lib/types";
 
 type Phase = "idle" | "submitting" | "polling" | "ready" | "error";
 
@@ -39,6 +54,7 @@ function pickDefaultLocalModel(models: string[]): string {
 
 export default function Home() {
   const [url, setUrl] = useState("");
+  const [mp4File, setMp4File] = useState<File | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [jobId, setJobId] = useState<string | null>(null);
   const [pollStatus, setPollStatus] = useState<TranscriptionJobStatus | null>(
@@ -52,8 +68,11 @@ export default function Home() {
   const [asrEngines, setAsrEngines] = useState<string[]>([]);
   const [asrEngine, setAsrEngine] = useState<AsrEngineId>("whisperx");
   const [modelId, setModelId] = useState("");
-  const [openaiKey, setOpenaiKey] = useState("");
+  const [credentialsTick, setCredentialsTick] = useState(0);
+  const [credentialsOpen, setCredentialsOpen] = useState(false);
+  const [openAiProfileId, setOpenAiProfileId] = useState<string | null>(null);
   const [summaryMarkdown, setSummaryMarkdown] = useState<string | null>(null);
+  const [summaryModelId, setSummaryModelId] = useState<string | null>(null);
   const [summaryTruncated, setSummaryTruncated] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summarizeError, setSummarizeError] = useState<string | null>(null);
@@ -88,14 +107,49 @@ export default function Home() {
 
   const clearAnalysis = useCallback(() => {
     setSummaryMarkdown(null);
+    setSummaryModelId(null);
     setSummaryTruncated(false);
     setSummarizeError(null);
-    setOpenaiKey("");
     setSummaryLoading(false);
     setQaEntries([]);
     setQaError(null);
     setQaLoading(false);
   }, []);
+
+  useEffect(() => {
+    if (!modelId.startsWith("openai/")) return;
+    const v = loadCredentialsVault();
+    setOpenAiProfileId((prev) => {
+      if (prev && v.profiles.some((p) => p.id === prev)) return prev;
+      const d = v.defaultOpenAiProfileId;
+      if (d && v.profiles.some((p) => p.id === d)) return d;
+      return v.profiles.find((p) => p.apiKey.trim())?.id ?? null;
+    });
+  }, [modelId, credentialsTick]);
+
+  const { openAiCredential, credentialVault } = useMemo(() => {
+    void credentialsTick;
+    const v = loadCredentialsVault();
+    if (!modelId.startsWith("openai/")) {
+      return {
+        openAiCredential: {
+          key: null as string | null,
+          base: null as string | null,
+        },
+        credentialVault: v,
+      };
+    }
+    const pid = openAiProfileId ?? v.defaultOpenAiProfileId;
+    const p =
+      v.profiles.find((x) => x.id === pid) ??
+      v.profiles.find((x) => x.apiKey.trim());
+    const key = p?.apiKey?.trim() || null;
+    const base = p?.baseUrl?.trim() || null;
+    return {
+      openAiCredential: { key, base },
+      credentialVault: v,
+    };
+  }, [modelId, openAiProfileId, credentialsTick]);
 
   const reset = useCallback(() => {
     cancelPollRef.current?.();
@@ -111,6 +165,7 @@ export default function Home() {
         ? prev
         : pickDefaultLocalModel(llmModels)
     );
+    setMp4File(null);
   }, [clearAnalysis, llmModels]);
 
   const onSubmit = useCallback(
@@ -125,6 +180,7 @@ export default function Home() {
       setTranscript(null);
       setPollStatus(null);
       clearAnalysis();
+      setMp4File(null);
       setPhase("submitting");
 
       try {
@@ -143,6 +199,30 @@ export default function Home() {
     },
     [url, clearAnalysis, asrEngine]
   );
+
+  const onSubmitMp4 = useCallback(async () => {
+    if (!mp4File) return;
+
+    cancelPollRef.current?.();
+    cancelPollRef.current = null;
+    setErrorMessage(null);
+    setTranscript(null);
+    setPollStatus(null);
+    clearAnalysis();
+    setUrl("");
+    setPhase("submitting");
+
+    try {
+      const res = await submitTranscriptionUpload(mp4File, asrEngine);
+      setJobId(res.transcript_job_id);
+      setPhase("polling");
+    } catch (err) {
+      setPhase("error");
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not start transcription"
+      );
+    }
+  }, [clearAnalysis, asrEngine, mp4File]);
 
   useEffect(() => {
     if (phase !== "polling" || !jobId) return;
@@ -192,9 +272,14 @@ export default function Home() {
       const res = await requestSummary({
         transcriptId: transcript.transcript_id,
         modelId,
-        openaiApiKey: modelId.startsWith("openai/") ? openaiKey : null,
+        openaiApiKey: modelId.startsWith("openai/") ? openAiCredential.key : null,
+        openaiApiBase:
+          modelId.startsWith("openai/") && openAiCredential.base
+            ? openAiCredential.base
+            : null,
       });
       setSummaryMarkdown(res.content);
+      setSummaryModelId(res.model_id);
       setSummaryTruncated(res.is_truncated);
     } catch (err) {
       setSummarizeError(
@@ -203,7 +288,7 @@ export default function Home() {
     } finally {
       setSummaryLoading(false);
     }
-  }, [transcript, modelId, openaiKey]);
+  }, [transcript, modelId, openAiCredential.key, openAiCredential.base]);
 
   const onQaAsk = useCallback(
     async (question: string) => {
@@ -215,14 +300,20 @@ export default function Home() {
           transcriptId: transcript.transcript_id,
           question,
           modelId,
-          openaiApiKey: modelId.startsWith("openai/") ? openaiKey : null,
+          openaiApiKey: modelId.startsWith("openai/") ? openAiCredential.key : null,
+          openaiApiBase:
+            modelId.startsWith("openai/") && openAiCredential.base
+              ? openAiCredential.base
+              : null,
         });
         setQaEntries((prev) => [
           {
+            id: crypto.randomUUID(),
             question,
             answer: res.answer,
             refused: res.refused,
             retrievalUsed: res.retrieval_used,
+            model_id: res.model_id,
           },
           ...prev,
         ]);
@@ -234,23 +325,83 @@ export default function Home() {
         setQaLoading(false);
       }
     },
-    [transcript, modelId, openaiKey]
+    [transcript, modelId, openAiCredential.key, openAiCredential.base]
+  );
+
+  const onExportTranscript = useCallback(() => {
+    if (!transcript) return;
+    const md = buildTranscriptMarkdown(transcript);
+      downloadMarkdownFile(
+        transcriptExportBasename(transcript.video.video_id, "transcript"),
+      md
+    );
+  }, [transcript]);
+
+  const onExportSummary = useCallback(() => {
+    if (!transcript || summaryMarkdown == null) return;
+    const md = buildSummaryMarkdown({
+      video: transcript.video,
+      transcriptId: transcript.transcript_id,
+      content: summaryMarkdown,
+      isTruncated: summaryTruncated,
+      modelId: summaryModelId,
+    });
+    downloadMarkdownFile(
+      transcriptExportBasename(transcript.video.video_id, "summary"),
+      md
+    );
+  }, [transcript, summaryMarkdown, summaryTruncated, summaryModelId]);
+
+  const onExportQaAll = useCallback(() => {
+    if (!transcript || qaEntries.length === 0) return;
+    const md = buildQaMarkdownAll({
+      video: transcript.video,
+      transcriptId: transcript.transcript_id,
+      entries: qaEntries,
+    });
+    downloadMarkdownFile(
+      transcriptExportBasename(transcript.video.video_id, "qa-all"),
+      md
+    );
+  }, [transcript, qaEntries]);
+
+  const onExportQaEntry = useCallback(
+    (entry: QaHistoryEntry) => {
+      if (!transcript) return;
+      const md = buildQaMarkdownSingle({
+        video: transcript.video,
+        transcriptId: transcript.transcript_id,
+        entry,
+      });
+      const short = entry.id.replace(/-/g, "").slice(0, 8);
+      downloadMarkdownFile(
+        transcriptExportBasename(transcript.video.video_id, `qa-${short}`),
+        md
+      );
+    },
+    [transcript]
   );
 
   const busy = phase === "submitting" || phase === "polling";
   const needsOpenAiKey = modelId.startsWith("openai/");
   const canSummarize =
-    Boolean(transcript && modelId && (!needsOpenAiKey || openaiKey.trim()));
+    Boolean(
+      transcript &&
+        modelId &&
+        (!needsOpenAiKey || Boolean(openAiCredential.key?.trim()))
+    );
   const analysisBusy = summaryLoading || qaLoading;
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-10">
       <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-        YouTube transcript
+        Video transcript
       </h1>
       <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-        Paste a YouTube URL. We use YouTube captions when available; otherwise
-        we download audio and transcribe with the ASR engine you choose below.
+        Paste a YouTube URL or upload an MP4 from your machine. YouTube captions
+        are used when available; otherwise we transcribe audio with the ASR
+        engine you choose below. Long media is transcribed in segments so jobs
+        can finish without running out of memory.
       </p>
 
       {asrEngines.length > 0 ? (
@@ -284,9 +435,35 @@ export default function Home() {
             ? "Starting…"
             : phase === "polling"
               ? "Working…"
-              : "Transcribe"}
+              : "Transcribe URL"}
         </button>
       </form>
+
+      <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
+          <span className="font-medium">Or upload MP4</span>
+          <input
+            type="file"
+            name="mp4_file"
+            accept=".mp4,video/mp4"
+            disabled={busy}
+            onChange={(e) => setMp4File(e.target.files?.[0] ?? null)}
+            className="text-sm file:mr-3 file:rounded-md file:border-0 file:bg-zinc-200 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-zinc-900 hover:file:bg-zinc-300 disabled:opacity-60 dark:file:bg-zinc-700 dark:file:text-zinc-100 dark:hover:file:bg-zinc-600"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() => void onSubmitMp4()}
+          disabled={busy || !mp4File}
+          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {phase === "submitting"
+            ? "Starting…"
+            : phase === "polling"
+              ? "Working…"
+              : "Transcribe file"}
+        </button>
+      </div>
 
       {phase === "error" && errorMessage ? (
         <div
@@ -316,6 +493,13 @@ export default function Home() {
               thumbnail_url: transcript.video.thumbnail_url,
             }}
           />
+          <MarkdownExportBar
+            onExportTranscript={onExportTranscript}
+            onExportSummary={onExportSummary}
+            onExportQaAll={onExportQaAll}
+            canExportSummary={Boolean(summaryMarkdown)}
+            canExportQaAll={qaEntries.length > 0}
+          />
           <ScriptViewer
             segments={transcript.segments}
             videoTitle={transcript.video.title ?? undefined}
@@ -327,16 +511,26 @@ export default function Home() {
             className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-5 dark:border-zinc-700 dark:bg-zinc-900/40"
             aria-labelledby="analysis-heading"
           >
-            <h2
-              id="analysis-heading"
-              className="text-lg font-semibold text-zinc-900 dark:text-zinc-100"
-            >
-              Analysis
-            </h2>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <h2
+                id="analysis-heading"
+                className="text-lg font-semibold text-zinc-900 dark:text-zinc-100"
+              >
+                Analysis
+              </h2>
+              <button
+                type="button"
+                onClick={() => setCredentialsOpen(true)}
+                disabled={analysisBusy}
+                className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium text-zinc-800 shadow-sm hover:bg-zinc-50 disabled:opacity-60 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
+              >
+                API credentials…
+              </button>
+            </div>
             <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-              Summarize this transcript with a local Ollama model (default) or
-              your own OpenAI API key. The key stays in the browser until you
-              send this request — it is not stored on the server.
+              Summarize with a local Ollama model or an OpenAI-compatible model.
+              Keys live in your browser (see API credentials); they are sent only
+              when you run summarize or Q&amp;A and are not stored on the server.
             </p>
 
             {llmModels.length > 0 ? (
@@ -355,24 +549,38 @@ export default function Home() {
             )}
 
             {needsOpenAiKey ? (
-              <div className="mt-4">
+              <div className="mt-4 space-y-2">
                 <label
-                  htmlFor="openai-key"
+                  htmlFor="openai-profile"
                   className="block text-sm font-medium text-zinc-800 dark:text-zinc-200"
                 >
-                  OpenAI API key
+                  Credential profile for OpenAI models
                 </label>
-                <input
-                  id="openai-key"
-                  type="password"
-                  name="openai_api_key"
-                  autoComplete="off"
-                  value={openaiKey}
-                  onChange={(e) => setOpenaiKey(e.target.value)}
+                <select
+                  id="openai-profile"
                   disabled={analysisBusy}
-                  placeholder="sk-…"
-                  className="mt-1 w-full max-w-md rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-sm text-zinc-900 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
-                />
+                  className="w-full max-w-md rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
+                  value={openAiProfileId ?? ""}
+                  onChange={(e) =>
+                    setOpenAiProfileId(e.target.value || null)
+                  }
+                >
+                  <option value="">— select profile —</option>
+                  {credentialVault.profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.providerType})
+                    </option>
+                  ))}
+                </select>
+                {credentialVault.profiles.length === 0 ? (
+                  <p className="text-sm text-amber-800 dark:text-amber-200">
+                    No profiles yet. Open &quot;API credentials…&quot; to add one.
+                  </p>
+                ) : !openAiCredential.key ? (
+                  <p className="text-sm text-amber-800 dark:text-amber-200">
+                    Selected profile has no API key. Edit it in settings.
+                  </p>
+                ) : null}
               </div>
             ) : null}
 
@@ -417,6 +625,7 @@ export default function Home() {
               error={qaError}
               entries={qaEntries}
               onAsk={onQaAsk}
+              onExportEntry={onExportQaEntry}
             />
           </section>
 
@@ -429,6 +638,12 @@ export default function Home() {
           </button>
         </div>
       ) : null}
+
+      <CredentialsSettingsDialog
+        open={credentialsOpen}
+        onClose={() => setCredentialsOpen(false)}
+        onVaultChanged={() => setCredentialsTick((n) => n + 1)}
+      />
     </main>
   );
 }

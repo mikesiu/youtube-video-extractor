@@ -4,6 +4,7 @@ import httpx
 
 from ...config import get_settings
 from .base import LlmCompletion
+from .exceptions import OpenAiUpstreamError
 
 
 class OpenAiSummarizeProvider:
@@ -14,9 +15,11 @@ class OpenAiSummarizeProvider:
         *,
         api_model: str,
         api_key: str,
+        api_base: str | None = None,
     ) -> None:
         self._api_model = api_model
         self._api_key = api_key
+        self._api_base = (api_base or "").strip().rstrip("/") or None
 
     def complete(
         self,
@@ -27,7 +30,8 @@ class OpenAiSummarizeProvider:
         max_tokens: int,
     ) -> LlmCompletion:
         settings = get_settings()
-        url = settings.openai_api_base.rstrip("/") + "/chat/completions"
+        base = self._api_base or settings.openai_api_base.rstrip("/")
+        url = base + "/chat/completions"
         timeout = httpx.Timeout(
             connect=30.0,
             read=float(settings.llm_completion_timeout),
@@ -51,7 +55,14 @@ class OpenAiSummarizeProvider:
                     "max_tokens": max_tokens,
                 },
             )
-            r.raise_for_status()
+            try:
+                r.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                msg = _openai_error_message(exc.response)
+                raise OpenAiUpstreamError(
+                    status_code=exc.response.status_code,
+                    message=msg,
+                ) from exc
             data = r.json()
         content = (data.get("choices") or [{}])[0].get("message", {}).get(
             "content", ""
@@ -62,3 +73,20 @@ class OpenAiSummarizeProvider:
             prompt_tokens=usage.get("prompt_tokens"),
             completion_tokens=usage.get("completion_tokens"),
         )
+
+
+def _openai_error_message(response: httpx.Response) -> str:
+    try:
+        data = response.json()
+    except ValueError:
+        return (response.text or response.reason_phrase or "request_failed")[:800]
+    if not isinstance(data, dict):
+        return str(data)[:800]
+    err = data.get("error")
+    if isinstance(err, dict):
+        m = err.get("message")
+        if isinstance(m, str) and m.strip():
+            return m.strip()[:800]
+    if isinstance(err, str) and err.strip():
+        return err.strip()[:800]
+    return (response.reason_phrase or f"HTTP {response.status_code}")[:800]
