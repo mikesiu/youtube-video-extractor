@@ -1,0 +1,71 @@
+# One command: Redis + API + RQ worker + Next.js dev server.
+# Prerequisites on the host: Ollama (ollama serve) for local LLM; ffmpeg/Deno are in the API/worker image.
+#
+#   docker compose up --build
+#
+# Backend and worker reach Ollama via host.docker.internal (Linux: extra_hosts below).
+# WhisperX in this image is CPU-oriented; use Honcho on the host for GPU.
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: sqlite:////data/app.db
+      AUDIO_CACHE_DIR: /data/audio_cache
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      WHISPERX_VAD_METHOD: silero
+    volumes:
+      - app_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["rq", "worker", "transcription"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: sqlite:////data/app.db
+      AUDIO_CACHE_DIR: /data/audio_cache
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      WHISPERX_VAD_METHOD: silero
+    volumes:
+      - app_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    depends_on:
+      - api
+
+volumes:
+  app_data:

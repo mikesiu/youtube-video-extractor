@@ -22,4 +22,5 @@ downloads/
 !frontend/package.json
 !frontend/package-lock.json
 !frontend/tsconfig.json
+!package.json
 .DS_Store

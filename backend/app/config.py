@@ -10,6 +10,12 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_host: str = "0.0.0.0"
     app_port: int = 8000
+    # Comma-separated browser origins allowed to call the API (CORS). Next.js may use
+    # 3000, 5200, etc. when the default port is busy — add more via .env as needed.
+    cors_allow_origins: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,"
+        "http://localhost:5200,http://127.0.0.1:5200"
+    )
     database_url: str = "sqlite:///./app.db"
     redis_url: str = "redis://localhost:6379/0"
 

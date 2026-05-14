@@ -12,9 +12,17 @@ from .api import (
     routes_transcripts,
     routes_user_credentials,
 )
+from .config import get_settings
 from .core.exceptions import AppError, app_error_handler
 from .core.logging import configure_logging
 from .db.session import init_db
+
+
+def _cors_allow_origins() -> list[str]:
+    raw = (get_settings().cors_allow_origins or "").strip()
+    if not raw:
+        return ["http://localhost:3000", "http://127.0.0.1:3000"]
+    return [o.strip() for o in raw.split(",") if o.strip()]
 
 
 @asynccontextmanager
@@ -32,10 +40,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ],
+    allow_origins=_cors_allow_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

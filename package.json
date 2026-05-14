@@ -1,0 +1,9 @@
+{
+  "name": "youtube-video-extractor",
+  "private": true,
+  "description": "Root convenience scripts only; applications live in backend/ and frontend/.",
+  "scripts": {
+    "dev:honcho": "honcho start",
+    "dev:compose": "docker compose up --build"
+  }
+}

@@ -6,7 +6,7 @@ A local-first web app that accepts a YouTube URL and a user prompt, then extract
 
 ### System dependencies
 
-These must be installed on your machine before running the backend:
+These must be installed on your machine before running the backend **on the host** (Honcho / manual paths). With **Docker Compose**, `ffmpeg` and `Deno` are included in the API/worker image; **Ollama** should still run on the host for local LLMs unless you add a separate Ollama container.
 
 | Dependency | Purpose | Install |
 |---|---|---|
@@ -14,7 +14,8 @@ These must be installed on your machine before running the backend:
 | **ffmpeg** | Audio conversion (to 16kHz mono WAV) | `sudo apt install ffmpeg` / `brew install ffmpeg` |
 | **Deno** | JS runtime for yt-dlp when fetching YouTube media | [deno.land](https://deno.land) (`curl -fsSL https://deno.land/install.sh \| sh`) or `sudo apt install deno` where available — ensure `deno` is on your `PATH` for the RQ worker |
 | **Ollama** | Local LLM serving | [ollama.ai](https://ollama.ai) |
-| **Redis** | Job queue and caching | `sudo apt install redis-server` / `brew install redis` |
+| **Redis** | Job queue and caching | `sudo apt install redis-server` / `brew install redis` (Compose can run Redis in Docker; see [Path B](#path-b--docker-compose-redis--api--worker--frontend-in-one-command) below) |
+| **Docker** (optional) | Single-command stack via Compose | [Docker Engine](https://docs.docker.com/engine/) + Compose v2 (`docker compose`) |
 
 > ffmpeg is required for any job that uses speech-to-text (ASR). It must be on your `PATH`.
 
@@ -29,32 +30,39 @@ pip install -r requirements.txt
 
 This installs `curl-cffi` in a yt-dlp-compatible version range so YouTube impersonation works.
 
-**WhisperX (M1) and ROCm:** On AMD GPUs under WSL/Ubuntu, install the ROCm PyTorch wheel first using `backend/requirements-rocm.txt`, then install the rest with `pip install --no-deps -r requirements.txt` so WhisperX does not pull a CUDA-only `torch`. Set `HSA_OVERRIDE_GFX_VERSION` if your GFX version is unsupported. PyAnnote VAD may require accepting model terms on Hugging Face and setting `HF_TOKEN`; if PyAnnote fails to load, the worker falls back to Silero VAD.
-
-**RQ worker (transcription):** After Redis is up, run a worker that listens on the `transcription` queue (from `backend/` with the same virtualenv):
+**Optional — single-process orchestration (Honcho):** From the repo root, `honcho start` runs the API, RQ worker, and Next.js together (see [Running the app](#running-the-app)). Install once:
 
 ```bash
-rq worker transcription
+cd backend
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
 ```
+
+**WhisperX (M1) and ROCm:** On AMD GPUs under WSL/Ubuntu, install the ROCm PyTorch wheel first using `backend/requirements-rocm.txt`, then install the rest with `pip install --no-deps -r requirements.txt` so WhisperX does not pull a CUDA-only `torch`. Set `HSA_OVERRIDE_GFX_VERSION` if your GFX version is unsupported. PyAnnote VAD may require accepting model terms on Hugging Face and setting `HF_TOKEN`; if PyAnnote fails to load, the worker falls back to Silero VAD.
+
+**RQ worker (transcription):** The worker listens on the `transcription` queue. In day-to-day use, start it via **Honcho** or **Docker Compose** below instead of a dedicated terminal.
 
 ## Running the app
 
-You need five things running concurrently: Ollama, Redis, the RQ worker, the FastAPI backend, and the Next.js frontend. Open a separate terminal for each long-running process.
+You always need **Ollama** and **Redis** available somewhere (local install, OS service, or Redis inside Docker Compose). The **API**, **RQ worker**, and **Next.js** can run in **one terminal** via Honcho or Docker Compose.
 
-### 1. Clone the repo
+### First-time setup (once)
+
+**1. Clone the repo**
 
 ```bash
 git clone <repo>
 cd youtube-video-extractor
 ```
 
-### 2. Set up the backend Python environment
+**2. Backend virtualenv**
 
 ```bash
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
 
 Create a `.env` file in `backend/` if you need to override any defaults (see [Environment variables](#environment-variables)):
@@ -64,7 +72,14 @@ Create a `.env` file in `backend/` if you need to override any defaults (see [En
 echo "WHISPERX_VAD_METHOD=silero" > .env
 ```
 
-### 3. Pull Ollama models
+**3. Frontend dependencies**
+
+```bash
+cd ../frontend
+npm install
+```
+
+**4. Ollama models**
 
 ```bash
 # lightweight default (recommended — low memory)
@@ -75,127 +90,76 @@ ollama pull qwen2.5:7b-instruct
 ollama pull llama3.1:8b-instruct
 ```
 
-### 4. Start Ollama (terminal 1)
+### Path A — Single terminal with Honcho (recommended without Docker)
+
+Honcho reads the repo-root [`Procfile`](Procfile) and starts **FastAPI**, **RQ worker**, and **Next.js** together. It does **not** start Redis or Ollama; run those separately (or use your OS service manager so they are already up).
+
+On **Linux/WSL**, the virtualenv lives under **`backend/.venv`** (activate with `source backend/.venv/bin/activate`). On Windows, use `backend\.venv\Scripts\activate`.
+
+1. Start **Redis** (`redis-server` or `brew services start redis`) and **Ollama** (`ollama serve` or a background service).
+2. Optional checks: `./scripts/check-prereqs.sh`
+3. From the **repository root**:
 
 ```bash
-ollama serve
+honcho start
+# or, if honcho is only in the backend venv:
+backend/.venv/bin/honcho start
 ```
 
-### 5. Start Redis (terminal 2)
+**Overmind** users can run the same Procfile: `overmind start` (see [Overmind](https://github.com/DarthSim/overmind)).
+
+Open `http://localhost:3000`. API: `http://localhost:8000` — `curl http://localhost:8000/api/health` should return `{"status":"ok"}`.
+
+From the repo root you can also run `npm run dev:honcho` if you use the root [`package.json`](package.json) and have `honcho` on your `PATH`.
+
+### Path B — Docker Compose (Redis + API + worker + frontend in one command)
+
+Requires [Docker Engine](https://docs.docker.com/engine/) and the Compose plugin (`docker compose`).
+
+1. Start **Ollama on the host** (`ollama serve`) so local LLM calls work from the containers.
+2. From the **repository root**:
 
 ```bash
-redis-server
+docker compose up --build
 ```
 
-### 6. Start the RQ transcription worker (terminal 3)
+Or: `npm run dev:compose`.
 
-Run from `backend/` with the virtualenv active:
+Compose brings up **Redis**, **API**, **RQ worker**, and **Next.js**. The API and worker use `OLLAMA_BASE_URL=http://host.docker.internal:11434` to reach Ollama on the host. On Linux, `extra_hosts: host.docker.internal:host-gateway` is set in [`compose.yaml`](compose.yaml) (Docker 20.10+). On macOS/Windows Docker Desktop, `host.docker.internal` is available by default.
 
-```bash
-cd backend
-source .venv/bin/activate
-rq worker transcription
-```
+The browser uses `NEXT_PUBLIC_API_URL=http://localhost:8000` so the UI talks to the published API port on the host.
 
-### 7. Start the FastAPI backend (terminal 4)
+**Caveats:** The [`backend/Dockerfile`](backend/Dockerfile) image is **CPU-oriented** for WhisperX and ASR. For **CUDA / ROCm**, prefer Path A on the host. The first image build downloads large Python wheels (PyTorch, WhisperX, etc.) and can take a long time.
 
-```bash
-cd backend
-source .venv/bin/activate
-uvicorn app.main:app --reload
-```
+### Path C — Manual multi-terminal (advanced)
 
-The API is available at `http://localhost:8000`. Verify with:
+Use this when you want each process isolated (for example separate log files or attach a debugger to only uvicorn).
+
+**Quick status check**
 
 ```bash
-curl http://localhost:8000/api/health
-```
-
-### 8. Start the Next.js frontend (terminal 5)
-
-```bash
-cd frontend
-npm install   # first time only
-npm run dev
-```
-
-The app is available at `http://localhost:3000`.
-
-## Starting the app (subsequent runs)
-
-After the first-time setup, use these steps each time you want to run the app. Open a separate terminal for each long-running process.
-
-### Quick status check
-
-Before starting anything, verify what is already running:
-
-```bash
-# Redis
 redis-cli ping                          # expect: PONG
-
-# Ollama
 curl -s http://localhost:11434/api/version   # expect: {"version":"..."}
-
-# FastAPI backend
 curl -s http://localhost:8000/api/health     # expect: {"status":"ok"}
-
-# RQ worker (look for "transcription" queue workers)
 rq info --url redis://localhost:6379
-
-# Frontend — open http://localhost:3000 in a browser, or:
 curl -s -o /dev/null -w "%{http_code}" http://localhost:3000  # expect: 200
 ```
 
-### Start each service that is not already running
+**Start each long-running process**
 
-**Ollama (terminal 1)**
-```bash
-# Skip if `curl http://localhost:11434/api/version` already returns a version.
-ollama serve
-```
+| Step | Command |
+|---|---|
+| Ollama | `ollama serve` |
+| Redis | `redis-server` (skip if already listening on 6379) |
+| RQ worker | `cd backend && source .venv/bin/activate && rq worker transcription` |
+| FastAPI | `cd backend && source .venv/bin/activate && uvicorn app.main:app --reload` |
+| Next.js | `cd frontend && npm run dev` |
 
-**Redis (terminal 2)**
-```bash
-# Skip if `redis-cli ping` returns PONG.
-# "Address already in use" on port 6379 also means Redis is already up — no action needed.
-redis-server
-```
+Open `http://localhost:3000`.
 
-**RQ transcription worker (terminal 3)**
-```bash
-cd backend
-source .venv/bin/activate
-rq worker transcription
-# Healthy output includes: "Worker rq:worker:... started"
-# If it exits immediately, check that Redis is up first.
-```
+## Desktop / installer (Phase 2)
 
-**FastAPI backend (terminal 4)**
-```bash
-cd backend
-source .venv/bin/activate
-uvicorn app.main:app --reload
-# Healthy output: "Application startup complete."
-# Confirm: curl http://localhost:8000/api/health  →  {"status":"ok"}
-```
-
-**Next.js frontend (terminal 5)**
-```bash
-cd frontend
-npm run dev
-# Healthy output: "Ready - started server on 0.0.0.0:3000"
-# Open: http://localhost:3000
-```
-
-### Current service status (as of last check)
-
-| Service | Port | Status | Notes |
-|---|---|---|---|
-| Redis | 6379 | ✅ Running | `redis-cli ping` → `PONG` |
-| Ollama | 11434 | ✅ Running | version 0.16.3 |
-| FastAPI backend | 8000 | ✗ Not started | run `uvicorn app.main:app --reload` |
-| RQ worker | — | ✗ Not started | run `rq worker transcription` |
-| Next.js frontend | 3000 | ✗ Not started | run `npm run dev` |
+For a double-click or installer experience (wrapping Honcho or Compose, or bundling dependencies), see [`docs/desktop-wrapper-phase2.md`](docs/desktop-wrapper-phase2.md).
 
 ## API endpoints
 
@@ -265,6 +229,7 @@ Place these in `backend/.env` to override defaults. Key variables:
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASE_URL` | `sqlite:///./app.db` | SQLite database path |
+| `CORS_ALLOW_ORIGINS` | localhost `3000` and `5200` (see `config.py`) | Comma-separated browser origins allowed to call the API. Add your Next.js origin if it uses another port. |
 | `AUDIO_CACHE_DIR` | `./audio_cache` | Cached WAVs, per-job work dirs, `uploads_staging/`, and `uploads/{id}/source.mp4` until the job completes |
 | `ASR_MAX_WAV_DURATION_SECONDS` | `600` | If normalized WAV is longer (seconds), ASR runs in multiple chunks |
 | `ASR_CHUNK_DURATION_SECONDS` | `600` | Maximum length of each ASR chunk (seconds) |
