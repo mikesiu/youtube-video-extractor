@@ -1,9 +1,10 @@
 "use client";
 
 import type { FC } from "react";
+import type { LlmModelInfo } from "@/lib/types";
 
 export interface ModelPickerProps {
-  models: string[];
+  models: LlmModelInfo[];
   value: string;
   onChange: (modelId: string) => void;
   disabled?: boolean;
@@ -19,8 +20,8 @@ const ModelPicker: FC<ModelPickerProps> = ({
   onChange,
   disabled,
 }) => {
-  const ollama = models.filter((m) => !isOpenAiModel(m));
-  const openai = models.filter((m) => isOpenAiModel(m));
+  const ollama = models.filter((m) => !isOpenAiModel(m.id));
+  const openai = models.filter((m) => isOpenAiModel(m.id));
 
   return (
     <fieldset className="space-y-3" disabled={disabled}>
@@ -33,11 +34,11 @@ const ModelPicker: FC<ModelPickerProps> = ({
             Local (Ollama)
           </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            {ollama.map((id) => (
+            {ollama.map((model) => (
               <label
-                key={id}
-                className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                  value === id
+                key={model.id}
+                className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${
+                  value === model.id
                     ? "border-blue-500 bg-blue-50 dark:border-blue-400 dark:bg-blue-950/40"
                     : "border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900"
                 }`}
@@ -45,12 +46,22 @@ const ModelPicker: FC<ModelPickerProps> = ({
                 <input
                   type="radio"
                   name="llm_model"
-                  value={id}
-                  checked={value === id}
-                  onChange={() => onChange(id)}
-                  className="text-blue-600"
+                  value={model.id}
+                  checked={value === model.id}
+                  onChange={() => onChange(model.id)}
+                  className="mt-0.5 text-blue-600"
                 />
-                <span className="font-mono text-xs">{id}</span>
+                <span className="min-w-0">
+                  <span className="block font-medium text-zinc-900 dark:text-zinc-100">
+                    {model.display_name}
+                  </span>
+                  <span className="block text-xs text-zinc-500">
+                    {model.purpose}
+                  </span>
+                  <span className="mt-0.5 block font-mono text-[10px] text-zinc-400">
+                    {model.id}
+                  </span>
+                </span>
               </label>
             ))}
           </div>
@@ -62,11 +73,11 @@ const ModelPicker: FC<ModelPickerProps> = ({
             OpenAI (BYOK)
           </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            {openai.map((id) => (
+            {openai.map((model) => (
               <label
-                key={id}
-                className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                  value === id
+                key={model.id}
+                className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${
+                  value === model.id
                     ? "border-blue-500 bg-blue-50 dark:border-blue-400 dark:bg-blue-950/40"
                     : "border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900"
                 }`}
@@ -74,12 +85,19 @@ const ModelPicker: FC<ModelPickerProps> = ({
                 <input
                   type="radio"
                   name="llm_model"
-                  value={id}
-                  checked={value === id}
-                  onChange={() => onChange(id)}
-                  className="text-blue-600"
+                  value={model.id}
+                  checked={value === model.id}
+                  onChange={() => onChange(model.id)}
+                  className="mt-0.5 text-blue-600"
                 />
-                <span className="font-mono text-xs">{id}</span>
+                <span className="min-w-0">
+                  <span className="block font-medium text-zinc-900 dark:text-zinc-100">
+                    {model.display_name}
+                  </span>
+                  <span className="block font-mono text-[10px] text-zinc-400">
+                    {model.id}
+                  </span>
+                </span>
               </label>
             ))}
           </div>

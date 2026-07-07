@@ -108,7 +108,7 @@ backend/.venv/bin/honcho start
 
 **Overmind** users can run the same Procfile: `overmind start` (see [Overmind](https://github.com/DarthSim/overmind)).
 
-Open `http://localhost:3000`. API: `http://localhost:8000` — `curl http://localhost:8000/api/health` should return `{"status":"ok"}`.
+Open `http://localhost:3000`. API: `http://localhost:8001` — `curl http://localhost:8001/api/health` should return `{"status":"ok"}`. (Host port `8001` avoids clashing with other apps on `8000`; Redis is published on `6380`.)
 
 From the repo root you can also run `npm run dev:honcho` if you use the root [`package.json`](package.json) and have `honcho` on your `PATH`.
 
@@ -127,7 +127,7 @@ Or: `npm run dev:compose`.
 
 Compose brings up **Redis**, **API**, **RQ worker**, and **Next.js**. The API and worker use `OLLAMA_BASE_URL=http://host.docker.internal:11434` to reach Ollama on the host. On Linux, `extra_hosts: host.docker.internal:host-gateway` is set in [`compose.yaml`](compose.yaml) (Docker 20.10+). On macOS/Windows Docker Desktop, `host.docker.internal` is available by default.
 
-The browser uses `NEXT_PUBLIC_API_URL=http://localhost:8000` so the UI talks to the published API port on the host.
+The browser uses `NEXT_PUBLIC_API_URL=http://localhost:8001` so the UI talks to the published API port on the host.
 
 **Caveats:** The [`backend/Dockerfile`](backend/Dockerfile) image is **CPU-oriented** for WhisperX and ASR. For **CUDA / ROCm**, prefer Path A on the host. The first image build downloads large Python wheels (PyTorch, WhisperX, etc.) and can take a long time.
 

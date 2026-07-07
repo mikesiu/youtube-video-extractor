@@ -5,7 +5,7 @@ from app.services.retrieval.types import RetrievalResult
 
 
 def main() -> None:
-    provider = get_llm_provider("qwen2.5-7b-instruct")
+    provider = get_llm_provider("qwen3-14b")
 
     extraction_service = ExtractionService(provider)
     classification_service = ClassificationService(provider)

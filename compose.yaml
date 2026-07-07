@@ -3,6 +3,9 @@
 #
 #   docker compose up --build
 #
+# Host ports are offset from defaults so this stack can run alongside other local apps
+# (e.g. hr_agent on 8000/5173/5432). UI: http://localhost:3000  API: http://localhost:8001
+#
 # Backend and worker reach Ollama via host.docker.internal (Linux: extra_hosts below).
 # WhisperX in this image is CPU-oriented; use Honcho on the host for GPU.
 
@@ -10,7 +13,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "6380:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -22,7 +25,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     ports:
-      - "8000:8000"
+      - "8001:8000"
     environment:
       REDIS_URL: redis://redis:6379/0
       DATABASE_URL: sqlite:////data/app.db
@@ -63,7 +66,7 @@ services:
     ports:
       - "3000:3000"
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_API_URL: http://localhost:8001
     depends_on:
       - api
 

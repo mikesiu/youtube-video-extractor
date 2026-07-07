@@ -6,7 +6,7 @@ Model names are resolved from Settings so they are never hardcoded here.
 Registry
 --------
 get_llm_provider(model_key) resolves a logical model key such as
-"qwen2.5:1.5b" or "qwen2.5-7b-instruct" to the configured Ollama model name and returns a
+"qwen3-14b" or "qwen2.5-7b-instruct" to the configured Ollama model name and returns a
 ready-to-use OllamaClient.  Unknown keys raise LLMProviderError with a clear
 message listing the available options.
 """
@@ -18,6 +18,7 @@ import httpx
 
 from ...config import get_settings
 from .base import LLMMessage, LLMProvider, LLMProviderError, LLMResponse
+from .model_registry import get_ollama_definition, resolve_ollama_tag
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ def get_llm_provider(model_key: str, *, timeout: int | None = None) -> LLMProvid
     """Return a configured LLMProvider for the given logical model key.
 
     Args:
-        model_key: A logical Ollama model id from Settings (e.g. "qwen2.5:1.5b").
+        model_key: A logical Ollama model id from the registry (e.g. "qwen3-14b").
 
     Returns:
         OllamaClient configured with the resolved Ollama model name.
@@ -103,20 +104,13 @@ def get_llm_provider(model_key: str, *, timeout: int | None = None) -> LLMProvid
     """
     settings = get_settings()
 
-    registry: dict[str, str] = {
-        "qwen2.5:1.5b": settings.ollama_qwen_light_model,
-        "qwen2.5-7b-instruct": settings.ollama_qwen_model,
-        "llama3.1-8b-instruct": settings.ollama_llama_model,
-    }
-
-    if model_key not in registry:
-        available = ", ".join(f"'{k}'" for k in registry)
-        raise LLMProviderError(
-            f"Unknown LLM model key {model_key!r}. Available: {available}"
-        )
+    try:
+        get_ollama_definition(model_key)
+    except KeyError as exc:
+        raise LLMProviderError(str(exc)) from exc
 
     return OllamaClient(
-        model=registry[model_key],
+        model=resolve_ollama_tag(model_key, settings),
         base_url=settings.ollama_base_url,
         timeout=timeout if timeout is not None else settings.ollama_request_timeout,
         num_ctx=settings.ollama_num_ctx,

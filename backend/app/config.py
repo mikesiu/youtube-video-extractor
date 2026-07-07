@@ -20,12 +20,13 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     ollama_base_url: str = "http://localhost:11434"
-    ollama_qwen_light_model: str = "qwen2.5:1.5b"
-    ollama_qwen_model: str = "qwen2.5:7b-instruct"
-    ollama_llama_model: str = "llama3.1:8b-instruct"
+    ollama_qwen3_model: str = "qwen3:14b"
+    ollama_qwen25_7b_model: str = "qwen2.5:7b-instruct"
+    ollama_gemma4_26b_model: str = "gemma4:26b"
+    ollama_deepseek_r1_14b_model: str = "deepseek-r1:14b"
     ollama_request_timeout: int = 120
     ollama_num_ctx: int = 32768
-    default_llm_model: str = "qwen2.5:1.5b"
+    default_llm_model: str = "qwen3-14b"
 
     openai_api_base: str = "https://api.openai.com/v1"
     openai_gpt4o_mini_model: str = "gpt-4o-mini"
@@ -77,11 +78,9 @@ class Settings(BaseSettings):
     model_config = {"env_file": ".env"}
 
     def ollama_logical_models(self) -> list[str]:
-        return [
-            "qwen2.5:1.5b",
-            "qwen2.5-7b-instruct",
-            "llama3.1-8b-instruct",
-        ]
+        from .services.llm.model_registry import ollama_internal_ids
+
+        return ollama_internal_ids()
 
     def openai_logical_models(self) -> list[str]:
         return [

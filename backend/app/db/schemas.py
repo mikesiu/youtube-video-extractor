@@ -6,9 +6,18 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 
+class LlmModelInfo(BaseModel):
+    id: str
+    display_name: str
+    purpose: str
+    temperature: float
+    context: int
+
+
 class ModelListResponse(BaseModel):
     asr: List[str]
     llm: List[str]
+    llm_models: List[LlmModelInfo]
 
 
 class TranscriptCreateRequest(BaseModel):

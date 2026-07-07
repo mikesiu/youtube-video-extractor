@@ -47,9 +47,18 @@ export interface VideoMeta {
   thumbnail_url?: string | null;
 }
 
+export interface LlmModelInfo {
+  id: string;
+  display_name: string;
+  purpose: string;
+  temperature: number;
+  context: number;
+}
+
 export interface ModelListPayload {
   asr: string[];
   llm: string[];
+  llm_models: LlmModelInfo[];
 }
 
 export interface SummarizeResponsePayload {

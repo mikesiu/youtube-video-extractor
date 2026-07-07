@@ -31,6 +31,7 @@ import {
   transcriptExportBasename,
 } from "@/lib/exportMarkdown";
 import type {
+  LlmModelInfo,
   QaHistoryEntry,
   TranscriptionJobStatus,
   TranscriptResponse,
@@ -38,18 +39,12 @@ import type {
 
 type Phase = "idle" | "submitting" | "polling" | "ready" | "error";
 
-/** Ensures this tag appears in Local (Ollama); listed first when merged. */
-const EXTRA_OLLAMA_MODEL_IDS: string[] = ["qwen2.5:1.5b"];
-
-function mergeLlmModelList(apiModels: string[]): string[] {
-  const rest = apiModels.filter((id) => !EXTRA_OLLAMA_MODEL_IDS.includes(id));
-  return [...EXTRA_OLLAMA_MODEL_IDS, ...rest];
-}
-
-function pickDefaultLocalModel(models: string[]): string {
-  const local = models.filter((id) => !id.startsWith("openai/"));
-  const preferred = local.find((id) => id.includes("qwen"));
-  return preferred ?? local[0] ?? models[0] ?? "";
+function pickDefaultLocalModel(models: LlmModelInfo[]): string {
+  const local = models.filter((m) => !m.id.startsWith("openai/"));
+  const preferred =
+    local.find((m) => m.id === "qwen3-14b") ??
+    local.find((m) => m.id.includes("qwen"));
+  return preferred?.id ?? local[0]?.id ?? models[0]?.id ?? "";
 }
 
 export default function Home() {
@@ -64,7 +59,7 @@ export default function Home() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const cancelPollRef = useRef<(() => void) | null>(null);
 
-  const [llmModels, setLlmModels] = useState<string[]>([]);
+  const [llmModels, setLlmModels] = useState<LlmModelInfo[]>([]);
   const [asrEngines, setAsrEngines] = useState<string[]>([]);
   const [asrEngine, setAsrEngine] = useState<AsrEngineId>("whisperx");
   const [modelId, setModelId] = useState("");
@@ -85,11 +80,10 @@ export default function Home() {
     void fetchModels()
       .then((m) => {
         if (cancelled) return;
-        const llm = mergeLlmModelList(m.llm);
-        setLlmModels(llm);
+        setLlmModels(m.llm_models);
         setAsrEngines(m.asr);
         setModelId((prev) =>
-          prev && llm.includes(prev) ? prev : pickDefaultLocalModel(llm)
+          prev && m.llm.includes(prev) ? prev : pickDefaultLocalModel(m.llm_models)
         );
         setAsrEngine((prev) =>
           m.asr.includes(prev) ? prev : "whisperx"
@@ -161,7 +155,7 @@ export default function Home() {
     setErrorMessage(null);
     clearAnalysis();
     setModelId((prev) =>
-      prev && llmModels.includes(prev)
+      prev && llmModels.some((m) => m.id === prev)
         ? prev
         : pickDefaultLocalModel(llmModels)
     );

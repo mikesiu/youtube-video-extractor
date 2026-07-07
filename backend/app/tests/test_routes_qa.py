@@ -83,7 +83,7 @@ def test_qa_success_refused(mock_ask):
 def test_qa_success_with_answer(mock_ask):
     mock_ask.return_value = QaOutcome(
         answer="At [00:01:00] they discuss the topic.",
-        model_id="llama3.1-8b-instruct",
+        model_id="gemma4-26b",
         token_usage=None,
         refused=False,
         retrieval_used=False,
@@ -91,7 +91,7 @@ def test_qa_success_with_answer(mock_ask):
     client = TestClient(app)
     r = client.post(
         "/api/transcripts/t1/qa",
-        json={"question": "What happens at one minute?", "model_id": "llama3.1-8b-instruct"},
+        json={"question": "What happens at one minute?", "model_id": "gemma4-26b"},
     )
     assert r.status_code == 200
     data = r.json()
