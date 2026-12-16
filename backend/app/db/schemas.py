@@ -63,6 +63,8 @@ class TranscriptDetailResponse(BaseModel):
 
 class SummarizeRequest(BaseModel):
     model_id: str = Field(..., min_length=1)
+    # Output language for the summary prose (timestamps stay [hh:mm:ss]).
+    language: Literal["en", "zh-Hant"] = "en"
     openai_api_key: Optional[str] = None
     openai_api_base: Optional[str] = None
 
@@ -89,6 +91,7 @@ class SummarizeResponse(BaseModel):
     model_id: str
     cached: bool
     is_truncated: bool
+    language: Literal["en", "zh-Hant"] = "en"
 
 
 class SummaryDetailResponse(BaseModel):

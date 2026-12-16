@@ -10,6 +10,7 @@ import ModelPicker from "@/components/ModelPicker";
 import MarkdownExportBar from "@/components/MarkdownExportBar";
 import ScriptViewer from "@/components/ScriptViewer";
 import QaPanel from "@/components/QaPanel";
+import SummaryLanguagePicker from "@/components/SummaryLanguagePicker";
 import SummaryPanel from "@/components/SummaryPanel";
 import VideoMetadataCard from "@/components/VideoMetadataCard";
 import {
@@ -33,6 +34,7 @@ import {
 import type {
   LlmModelInfo,
   QaHistoryEntry,
+  SummaryLanguage,
   TranscriptionJobStatus,
   TranscriptResponse,
 } from "@/lib/types";
@@ -66,6 +68,8 @@ export default function Home() {
   const [credentialsTick, setCredentialsTick] = useState(0);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   const [openAiProfileId, setOpenAiProfileId] = useState<string | null>(null);
+  const [summaryLanguage, setSummaryLanguage] =
+    useState<SummaryLanguage>("en");
   const [summaryMarkdown, setSummaryMarkdown] = useState<string | null>(null);
   const [summaryModelId, setSummaryModelId] = useState<string | null>(null);
   const [summaryTruncated, setSummaryTruncated] = useState(false);
@@ -266,6 +270,7 @@ export default function Home() {
       const res = await requestSummary({
         transcriptId: transcript.transcript_id,
         modelId,
+        language: summaryLanguage,
         openaiApiKey: modelId.startsWith("openai/") ? openAiCredential.key : null,
         openaiApiBase:
           modelId.startsWith("openai/") && openAiCredential.base
@@ -282,7 +287,13 @@ export default function Home() {
     } finally {
       setSummaryLoading(false);
     }
-  }, [transcript, modelId, openAiCredential.key, openAiCredential.base]);
+  }, [
+    transcript,
+    modelId,
+    summaryLanguage,
+    openAiCredential.key,
+    openAiCredential.base,
+  ]);
 
   const onQaAsk = useCallback(
     async (question: string) => {
@@ -579,6 +590,11 @@ export default function Home() {
             ) : null}
 
             <div className="mt-4 flex flex-wrap items-center gap-3">
+              <SummaryLanguagePicker
+                value={summaryLanguage}
+                onChange={setSummaryLanguage}
+                disabled={analysisBusy}
+              />
               <button
                 type="button"
                 onClick={() => void onSummarize()}
@@ -589,8 +605,8 @@ export default function Home() {
               </button>
               {summaryMarkdown && !summaryLoading ? (
                 <span className="text-xs text-zinc-500">
-                  Tip: same model + transcript hits the server cache for instant
-                  repeat.
+                  Tip: same model + transcript + language hits the server cache
+                  for instant repeat.
                 </span>
               ) : null}
             </div>

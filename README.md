@@ -172,7 +172,7 @@ For a double-click or installer experience (wrapping Honcho or Compose, or bundl
 | POST | `/api/transcripts` | Submit a new transcription job (M1) |
 | GET | `/api/transcripts/{job_id}/status` | Poll transcription job status (M1) |
 | GET | `/api/transcripts/{job_id}` | Fetch the timestamped transcript (M1) |
-| POST | `/api/transcripts/{transcript_id}/summarize` | Request a comprehensive summary (M3) |
+| POST | `/api/transcripts/{transcript_id}/summarize` | Request a comprehensive summary (M3); optional `language`: `en` (default) or `zh-Hant` |
 | GET | `/api/summaries/{summary_id}` | Fetch a cached summary (M3) |
 | POST | `/api/transcripts/{transcript_id}/qa` | Ask a bounded question over the transcript (M4) |
 

@@ -31,6 +31,7 @@ def post_summarize(
             model_id=body.model_id,
             openai_api_key=body.openai_api_key,
             openai_api_base=body.openai_api_base,
+            language=body.language,
         )
     except TranscriptNotFoundError:
         raise HTTPException(status_code=404, detail="transcript_not_found") from None
@@ -54,6 +55,7 @@ def post_summarize(
         model_id=out.model_id,
         cached=out.cached,
         is_truncated=out.is_truncated,
+        language=out.language,
     )
 
 

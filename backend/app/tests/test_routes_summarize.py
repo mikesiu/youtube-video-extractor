@@ -120,6 +120,7 @@ def test_summarize_success(mock_sum):
         model_id="qwen2.5-7b-instruct",
         cached=False,
         is_truncated=True,
+        language="en",
     )
     client = TestClient(app)
     r = client.post(
@@ -132,6 +133,40 @@ def test_summarize_success(mock_sum):
     assert data["content"] == "# Hi"
     assert data["cached"] is False
     assert data["is_truncated"] is True
+    assert data["language"] == "en"
+    mock_sum.assert_called_once()
+    assert mock_sum.call_args.kwargs["language"] == "en"
+
+
+@patch("app.api.routes_summarize.summarize_transcript")
+def test_summarize_passes_zh_hant_language(mock_sum):
+    from app.services.summarization.summarize_service import SummarizeOutcome
+
+    mock_sum.return_value = SummarizeOutcome(
+        summary_id="sid-zh",
+        content="摘要",
+        model_id="qwen2.5-7b-instruct",
+        cached=False,
+        is_truncated=False,
+        language="zh-Hant",
+    )
+    client = TestClient(app)
+    r = client.post(
+        "/api/transcripts/t1/summarize",
+        json={"model_id": "qwen2.5-7b-instruct", "language": "zh-Hant"},
+    )
+    assert r.status_code == 200
+    assert r.json()["language"] == "zh-Hant"
+    assert mock_sum.call_args.kwargs["language"] == "zh-Hant"
+
+
+def test_summarize_rejects_unsupported_language():
+    client = TestClient(app)
+    r = client.post(
+        "/api/transcripts/t1/summarize",
+        json={"model_id": "qwen2.5-7b-instruct", "language": "zh-Hans"},
+    )
+    assert r.status_code == 422
 
 
 def test_get_summary_not_found():

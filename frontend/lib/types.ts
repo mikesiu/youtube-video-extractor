@@ -61,12 +61,16 @@ export interface ModelListPayload {
   llm_models: LlmModelInfo[];
 }
 
+/** Output language for POST /api/transcripts/{id}/summarize. */
+export type SummaryLanguage = "en" | "zh-Hant";
+
 export interface SummarizeResponsePayload {
   summary_id: string;
   content: string;
   model_id: string;
   cached: boolean;
   is_truncated: boolean;
+  language?: SummaryLanguage;
 }
 
 export interface QaTokenUsagePayload {

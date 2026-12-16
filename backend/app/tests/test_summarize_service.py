@@ -162,3 +162,93 @@ def test_summarize_truncation_flag_on_tiny_budget():
         call_kw = mock_provider.complete.call_args.kwargs
         assert "Middle of transcript omitted" in call_kw["user"]
         db.close()
+
+
+def test_summarize_zh_hant_prompt_and_cache_isolation():
+    Sess = _mk_db()
+    db = Sess()
+    v = Video(
+        id="v3",
+        video_id="aaaaaaaaaaa",
+        source_url="https://www.youtube.com/watch?v=aaaaaaaaaaa",
+    )
+    tr = Transcript(
+        id="t3",
+        video_id="v3",
+        source_type="youtube_captions",
+    )
+    db.add_all([v, tr])
+    db.add(
+        TranscriptSegment(
+            id="s3",
+            transcript_id="t3",
+            segment_id="0",
+            start_seconds=0,
+            end_seconds=2,
+            text="Hello",
+        )
+    )
+    db.commit()
+    db.close()
+
+    completion = MagicMock()
+    completion.content = "摘要內容。"
+    completion.prompt_tokens = 10
+    completion.completion_tokens = 5
+    mock_provider = MagicMock()
+    mock_provider.complete.return_value = completion
+
+    with patch(
+        "app.services.summarization.summarize_service.get_summarize_provider",
+        return_value=mock_provider,
+    ):
+        db = Sess()
+        out_zh = summarize_transcript(
+            db,
+            transcript_id="t3",
+            model_id="qwen2.5-7b-instruct",
+            openai_api_key=None,
+            language="zh-Hant",
+        )
+        assert out_zh.cached is False
+        assert out_zh.language == "zh-Hant"
+        zh_system = mock_provider.complete.call_args.kwargs["system"]
+        assert "Traditional Chinese" in zh_system
+        assert "繁體中文" in zh_system
+        db.close()
+
+        completion_en = MagicMock()
+        completion_en.content = "English summary."
+        completion_en.prompt_tokens = 10
+        completion_en.completion_tokens = 5
+        mock_provider.complete.return_value = completion_en
+
+        db = Sess()
+        out_en = summarize_transcript(
+            db,
+            transcript_id="t3",
+            model_id="qwen2.5-7b-instruct",
+            openai_api_key=None,
+            language="en",
+        )
+        assert out_en.cached is False
+        assert out_en.language == "en"
+        assert out_en.summary_id != out_zh.summary_id
+        en_system = mock_provider.complete.call_args.kwargs["system"]
+        assert "Write the entire summary in English." in en_system
+        db.close()
+
+        db = Sess()
+        out_zh_cached = summarize_transcript(
+            db,
+            transcript_id="t3",
+            model_id="qwen2.5-7b-instruct",
+            openai_api_key=None,
+            language="zh-Hant",
+        )
+        assert out_zh_cached.cached is True
+        assert out_zh_cached.summary_id == out_zh.summary_id
+        db.close()
+
+    # One zh call + one en call; second zh hits cache.
+    assert mock_provider.complete.call_count == 2

@@ -3,6 +3,7 @@ import type {
   ModelListPayload,
   QaResponsePayload,
   SummarizeResponsePayload,
+  SummaryLanguage,
   TranscriptionJobStatus,
   TranscriptResponse,
 } from "./types";
@@ -150,15 +151,18 @@ export async function requestQa(payload: {
 export async function requestSummary(payload: {
   transcriptId: string;
   modelId: string;
+  language?: SummaryLanguage;
   openaiApiKey?: string | null;
   openaiApiBase?: string | null;
 }): Promise<SummarizeResponsePayload> {
   const body: {
     model_id: string;
+    language?: SummaryLanguage;
     openai_api_key?: string | null;
     openai_api_base?: string | null;
   } = {
     model_id: payload.modelId,
+    language: payload.language ?? "en",
   };
   if (payload.openaiApiKey?.trim()) {
     body.openai_api_key = payload.openaiApiKey.trim();

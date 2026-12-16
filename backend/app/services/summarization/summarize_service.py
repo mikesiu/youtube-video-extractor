@@ -11,6 +11,12 @@ from ..llm_v2.exceptions import MissingApiKeyError, UnknownModelError
 from ..llm_v2.router import get_summarize_provider, openai_api_model_for
 from ..transcription.timestamp_format import format_display_timestamp
 from .errors import TranscriptNotFoundError
+from .language import (
+    SummaryLanguage,
+    build_summarize_system_prompt,
+    effective_prompt_version,
+    normalize_summary_language,
+)
 from .token_count import count_tokens_openai, count_tokens_ollama_heuristic
 from .truncation import build_truncated_user_text
 
@@ -22,6 +28,7 @@ class SummarizeOutcome:
     model_id: str
     cached: bool
     is_truncated: bool
+    language: SummaryLanguage = "en"
 
 
 def summarize_transcript(
@@ -31,8 +38,11 @@ def summarize_transcript(
     model_id: str,
     openai_api_key: str | None,
     openai_api_base: str | None = None,
+    language: str | None = "en",
 ) -> SummarizeOutcome:
     settings = get_settings()
+    lang = normalize_summary_language(language)
+
     tr = (
         db.query(Transcript)
         .options(joinedload(Transcript.segments))
@@ -50,8 +60,10 @@ def summarize_transcript(
         f"[{format_display_timestamp(s.start_seconds)}] {s.text}" for s in segs
     ]
 
-    system = settings.summarize_system_prompt
-    pv = settings.summarize_prompt_version
+    system = build_summarize_system_prompt(
+        settings.summarize_system_prompt, lang
+    )
+    pv = effective_prompt_version(settings.summarize_prompt_version, lang)
 
     if model_id.startswith("openai/"):
         api_model = openai_api_model_for(model_id)
@@ -101,6 +113,7 @@ def summarize_transcript(
             model_id=model_id,
             cached=True,
             is_truncated=is_trunc,
+            language=lang,
         )
 
     try:
@@ -136,4 +149,5 @@ def summarize_transcript(
         model_id=model_id,
         cached=False,
         is_truncated=is_trunc,
+        language=lang,
     )
