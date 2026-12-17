@@ -16,6 +16,7 @@ import VideoMetadataCard from "@/components/VideoMetadataCard";
 import {
   fetchModels,
   fetchTranscript,
+  requestKnowledge,
   requestQa,
   requestSummary,
   startTranscriptionPoll,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/api";
 import { loadCredentialsVault } from "@/lib/credentialsStore";
 import {
+  buildKnowledgeMarkdown,
   buildQaMarkdownAll,
   buildQaMarkdownSingle,
   buildSummaryMarkdown,
@@ -75,6 +77,13 @@ export default function Home() {
   const [summaryTruncated, setSummaryTruncated] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summarizeError, setSummarizeError] = useState<string | null>(null);
+  const [knowledgeMarkdown, setKnowledgeMarkdown] = useState<string | null>(
+    null
+  );
+  const [knowledgeModelId, setKnowledgeModelId] = useState<string | null>(null);
+  const [knowledgeTruncated, setKnowledgeTruncated] = useState(false);
+  const [knowledgeLoading, setKnowledgeLoading] = useState(false);
+  const [knowledgeError, setKnowledgeError] = useState<string | null>(null);
   const [qaEntries, setQaEntries] = useState<QaHistoryEntry[]>([]);
   const [qaLoading, setQaLoading] = useState(false);
   const [qaError, setQaError] = useState<string | null>(null);
@@ -109,6 +118,11 @@ export default function Home() {
     setSummaryTruncated(false);
     setSummarizeError(null);
     setSummaryLoading(false);
+    setKnowledgeMarkdown(null);
+    setKnowledgeModelId(null);
+    setKnowledgeTruncated(false);
+    setKnowledgeError(null);
+    setKnowledgeLoading(false);
     setQaEntries([]);
     setQaError(null);
     setQaLoading(false);
@@ -295,6 +309,39 @@ export default function Home() {
     openAiCredential.base,
   ]);
 
+  const onGenerateKnowledge = useCallback(async () => {
+    if (!transcript || !modelId) return;
+    setKnowledgeError(null);
+    setKnowledgeLoading(true);
+    try {
+      const res = await requestKnowledge({
+        transcriptId: transcript.transcript_id,
+        modelId,
+        language: summaryLanguage,
+        openaiApiKey: modelId.startsWith("openai/") ? openAiCredential.key : null,
+        openaiApiBase:
+          modelId.startsWith("openai/") && openAiCredential.base
+            ? openAiCredential.base
+            : null,
+      });
+      setKnowledgeMarkdown(res.content);
+      setKnowledgeModelId(res.model_id);
+      setKnowledgeTruncated(res.is_truncated);
+    } catch (err) {
+      setKnowledgeError(
+        err instanceof Error ? err.message : "Knowledge generation failed"
+      );
+    } finally {
+      setKnowledgeLoading(false);
+    }
+  }, [
+    transcript,
+    modelId,
+    summaryLanguage,
+    openAiCredential.key,
+    openAiCredential.base,
+  ]);
+
   const onQaAsk = useCallback(
     async (question: string) => {
       if (!transcript || !modelId) return;
@@ -357,6 +404,21 @@ export default function Home() {
     );
   }, [transcript, summaryMarkdown, summaryTruncated, summaryModelId]);
 
+  const onExportKnowledge = useCallback(() => {
+    if (!transcript || knowledgeMarkdown == null) return;
+    const md = buildKnowledgeMarkdown({
+      video: transcript.video,
+      transcriptId: transcript.transcript_id,
+      content: knowledgeMarkdown,
+      isTruncated: knowledgeTruncated,
+      modelId: knowledgeModelId,
+    });
+    downloadMarkdownFile(
+      transcriptExportBasename(transcript.video.video_id, "knowledge"),
+      md
+    );
+  }, [transcript, knowledgeMarkdown, knowledgeTruncated, knowledgeModelId]);
+
   const onExportQaAll = useCallback(() => {
     if (!transcript || qaEntries.length === 0) return;
     const md = buildQaMarkdownAll({
@@ -395,7 +457,7 @@ export default function Home() {
         modelId &&
         (!needsOpenAiKey || Boolean(openAiCredential.key?.trim()))
     );
-  const analysisBusy = summaryLoading || qaLoading;
+  const analysisBusy = summaryLoading || knowledgeLoading || qaLoading;
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-10">
@@ -501,8 +563,10 @@ export default function Home() {
           <MarkdownExportBar
             onExportTranscript={onExportTranscript}
             onExportSummary={onExportSummary}
+            onExportKnowledge={onExportKnowledge}
             onExportQaAll={onExportQaAll}
             canExportSummary={Boolean(summaryMarkdown)}
+            canExportKnowledge={Boolean(knowledgeMarkdown)}
             canExportQaAll={qaEntries.length > 0}
           />
           <ScriptViewer
@@ -603,7 +667,19 @@ export default function Home() {
               >
                 {summaryLoading ? "Summarizing…" : "Summarize video"}
               </button>
-              {summaryMarkdown && !summaryLoading ? (
+              <button
+                type="button"
+                onClick={() => void onGenerateKnowledge()}
+                disabled={!canSummarize || analysisBusy || !llmModels.length}
+                className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {knowledgeLoading
+                  ? "Generating knowledge…"
+                  : "Generate knowledge MD"}
+              </button>
+              {(summaryMarkdown || knowledgeMarkdown) &&
+              !summaryLoading &&
+              !knowledgeLoading ? (
                 <span className="text-xs text-zinc-500">
                   Tip: same model + transcript + language hits the server cache
                   for instant repeat.
@@ -620,6 +696,15 @@ export default function Home() {
               </div>
             ) : null}
 
+            {knowledgeError ? (
+              <div
+                className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+                role="alert"
+              >
+                {knowledgeError}
+              </div>
+            ) : null}
+
             {summaryMarkdown ? (
               <SummaryPanel
                 content={summaryMarkdown}
@@ -627,9 +712,24 @@ export default function Home() {
               />
             ) : null}
 
+            {knowledgeMarkdown ? (
+              <div className="mt-4">
+                <h3 className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
+                  Knowledge document
+                </h3>
+                <SummaryPanel
+                  content={knowledgeMarkdown}
+                  isTruncated={knowledgeTruncated}
+                />
+              </div>
+            ) : null}
+
             <QaPanel
               disabled={
-                !canSummarize || !llmModels.length || summaryLoading
+                !canSummarize ||
+                !llmModels.length ||
+                summaryLoading ||
+                knowledgeLoading
               }
               loading={qaLoading}
               error={qaError}

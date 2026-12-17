@@ -1,8 +1,10 @@
 import pytest
 
 from app.services.summarization.language import (
+    build_knowledge_system_prompt,
     build_summarize_system_prompt,
     effective_prompt_version,
+    knowledge_prompt_version,
     normalize_summary_language,
 )
 
@@ -38,4 +40,23 @@ def test_build_system_prompt_traditional_chinese():
     out = build_summarize_system_prompt("Base prompt.", "zh-Hant")
     assert "Traditional Chinese" in out
     assert "繁體中文" in out
+    assert "[hh:mm:ss]" in out
+
+
+def test_knowledge_prompt_version_isolated():
+    assert knowledge_prompt_version("1", "en") == "knowledge:1:en"
+    assert knowledge_prompt_version("1", "zh-Hant") == "knowledge:1:zh-Hant"
+    assert knowledge_prompt_version("1", "en") != effective_prompt_version("1", "en")
+
+
+def test_build_knowledge_system_prompt_english():
+    out = build_knowledge_system_prompt("Base knowledge.", "en")
+    assert out.startswith("Base knowledge.")
+    assert "Write the entire knowledge document in English." in out
+
+
+def test_build_knowledge_system_prompt_traditional_chinese():
+    out = build_knowledge_system_prompt("Base knowledge.", "zh-Hant")
+    assert "Traditional Chinese" in out
+    assert "knowledge document" in out
     assert "[hh:mm:ss]" in out

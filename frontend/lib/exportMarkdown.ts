@@ -73,6 +73,30 @@ export function buildSummaryMarkdown(args: {
   return header.join("\n");
 }
 
+export function buildKnowledgeMarkdown(args: {
+  video: TranscriptVideo;
+  transcriptId: string;
+  content: string;
+  isTruncated: boolean;
+  modelId: string | null;
+}): string {
+  const { video, transcriptId, content, isTruncated, modelId } = args;
+  const title = video.title?.trim() || "Video";
+  const header: string[] = [
+    `# Knowledge: ${title}`,
+    "",
+    videoContextBlock(video, transcriptId),
+    metaLine("Knowledge truncated", isTruncated ? "yes" : "no"),
+    metaLine("Model", modelId ?? null),
+    "",
+    "## Knowledge document",
+    "",
+    content.trimEnd(),
+    "",
+  ];
+  return header.join("\n");
+}
+
 function qaEntrySection(
   index: number,
   e: QaHistoryEntry,

@@ -5,16 +5,20 @@ import type { FC } from "react";
 export interface MarkdownExportBarProps {
   onExportTranscript: () => void;
   onExportSummary: () => void;
+  onExportKnowledge: () => void;
   onExportQaAll: () => void;
   canExportSummary: boolean;
+  canExportKnowledge: boolean;
   canExportQaAll: boolean;
 }
 
 const MarkdownExportBar: FC<MarkdownExportBarProps> = ({
   onExportTranscript,
   onExportSummary,
+  onExportKnowledge,
   onExportQaAll,
   canExportSummary,
+  canExportKnowledge,
   canExportQaAll,
 }) => {
   return (
@@ -46,6 +50,14 @@ const MarkdownExportBar: FC<MarkdownExportBarProps> = ({
           className="rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
         >
           Summary
+        </button>
+        <button
+          type="button"
+          onClick={onExportKnowledge}
+          disabled={!canExportKnowledge}
+          className="rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-sm font-medium text-zinc-800 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+        >
+          Knowledge
         </button>
         <button
           type="button"

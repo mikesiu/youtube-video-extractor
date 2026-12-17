@@ -61,11 +61,20 @@ export interface ModelListPayload {
   llm_models: LlmModelInfo[];
 }
 
-/** Output language for POST /api/transcripts/{id}/summarize. */
+/** Output language for summarize / knowledge Markdown endpoints. */
 export type SummaryLanguage = "en" | "zh-Hant";
 
 export interface SummarizeResponsePayload {
   summary_id: string;
+  content: string;
+  model_id: string;
+  cached: boolean;
+  is_truncated: boolean;
+  language?: SummaryLanguage;
+}
+
+export interface KnowledgeResponsePayload {
+  knowledge_id: string;
   content: string;
   model_id: string;
   cached: boolean;

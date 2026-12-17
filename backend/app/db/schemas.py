@@ -103,6 +103,44 @@ class SummaryDetailResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class KnowledgeRequest(BaseModel):
+    model_id: str = Field(..., min_length=1)
+    # Output language for the knowledge document (timestamps stay [hh:mm:ss]).
+    language: Literal["en", "zh-Hant"] = "en"
+    openai_api_key: Optional[str] = None
+    openai_api_base: Optional[str] = None
+
+    @field_validator("openai_api_base")
+    @classmethod
+    def normalize_openai_base(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = str(v).strip().rstrip("/")
+        if not s:
+            return None
+        if not (
+            s.startswith("https://")
+            or s.startswith("http://127.")
+            or s.startswith("http://localhost")
+        ):
+            raise ValueError(
+                "openai_api_base must be https:// or http://127.* / http://localhost"
+            )
+        if len(s) > 2048:
+            raise ValueError("openai_api_base too long")
+        return s
+
+
+class KnowledgeResponse(BaseModel):
+    knowledge_id: str
+    content: str
+    model_id: str
+    cached: bool
+    is_truncated: bool
+    language: Literal["en", "zh-Hant"] = "en"
+
+
+
 class QaRequest(BaseModel):
     question: str = Field(..., min_length=1)
     model_id: str = Field(..., min_length=1)

@@ -47,6 +47,43 @@ class Settings(BaseSettings):
     summarize_token_safety_margin: int = 2048
     llm_completion_timeout: int = 600
 
+    knowledge_prompt_version: str = "1"
+    knowledge_system_prompt: str = (
+        "You are a careful knowledge engineer. Read a video transcript and "
+        "produce a detailed structured Markdown knowledge document — not a "
+        "short summary.\n\n"
+        "Requirements:\n"
+        "- Ground every claim in the transcript; cite timestamps as "
+        "`[hh:mm:ss]`.\n"
+        "- Do not invent facts that are absent from the transcript.\n"
+        "- Use clear Markdown headings and lists.\n"
+        "- Prefer depth and structure over brevity.\n"
+        "- If sections of the transcript are unclear, say so explicitly.\n\n"
+        "Use this outline (omit a section only when the transcript has nothing "
+        "for it; keep heading order):\n\n"
+        "# <concise title reflecting the video content>\n\n"
+        "## Overview\n"
+        "A short orientation (2–4 sentences) of what the video covers.\n\n"
+        "## Key Concepts\n"
+        "Bullet list of the main ideas, terms, and frameworks introduced, "
+        "with timestamp citations where helpful.\n\n"
+        "## Definitions\n"
+        "Define important terms as used in the video. Format each as:\n"
+        "### <Term>\n"
+        "Definition with timestamp citations.\n\n"
+        "## Detailed Notes\n"
+        "Sectioned walkthrough of the content in chronological or topical "
+        "order. Use ### subsections. Include examples, claims, and supporting "
+        "details with timestamps.\n\n"
+        "## Takeaways\n"
+        "Actionable or memorable points the viewer should retain.\n\n"
+        "## Open Questions / Ambiguities\n"
+        "Anything unclear, incomplete, or conflicting in the transcript."
+    )
+    knowledge_temperature: float = 0.3
+    knowledge_max_output_tokens: int = 8192
+    knowledge_token_safety_margin: int = 2048
+
     qa_system_prompt: str = QA_SYSTEM_PROMPT
     qa_temperature: float = 0.1
     qa_max_output_tokens: int = 512

@@ -21,9 +21,9 @@ const SummaryLanguagePicker: FC<SummaryLanguagePickerProps> = ({
 }) => {
   return (
     <label className="inline-flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
-      <span className="font-medium whitespace-nowrap">Summary language</span>
+      <span className="font-medium whitespace-nowrap">Output language</span>
       <select
-        aria-label="Summary language"
+        aria-label="Output language"
         disabled={disabled}
         className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100"
         value={value}

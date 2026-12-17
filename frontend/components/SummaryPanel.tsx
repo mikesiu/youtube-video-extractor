@@ -20,7 +20,7 @@ const SummaryPanel: FC<SummaryPanelProps> = ({ content, isTruncated }) => {
           <span className="mr-2 inline-flex rounded-full bg-amber-200 px-2 py-0.5 text-xs font-semibold text-amber-900 dark:bg-amber-800 dark:text-amber-100">
             Truncated input
           </span>
-          Transcript exceeded model context limits. This summary is based on a
+          Transcript exceeded model context limits. This output is based on a
           truncated version of the video.
         </div>
       ) : null}

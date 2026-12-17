@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .api import (
     routes_health,
+    routes_knowledge,
     routes_models,
     routes_qa,
     routes_summarize,
@@ -53,4 +54,5 @@ app.include_router(routes_models.router, prefix="/api")
 app.include_router(routes_transcripts.router, prefix="/api")
 app.include_router(routes_user_credentials.router, prefix="/api")
 app.include_router(routes_summarize.router, prefix="/api")
+app.include_router(routes_knowledge.router, prefix="/api")
 app.include_router(routes_qa.router, prefix="/api")

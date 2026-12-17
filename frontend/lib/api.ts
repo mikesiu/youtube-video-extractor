@@ -1,5 +1,6 @@
 import type {
   CredentialsVaultFile,
+  KnowledgeResponsePayload,
   ModelListPayload,
   QaResponsePayload,
   SummarizeResponsePayload,
@@ -172,6 +173,38 @@ export async function requestSummary(payload: {
   }
   return apiFetch<SummarizeResponsePayload>(
     `/api/transcripts/${encodeURIComponent(payload.transcriptId)}/summarize`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  );
+}
+
+export async function requestKnowledge(payload: {
+  transcriptId: string;
+  modelId: string;
+  language?: SummaryLanguage;
+  openaiApiKey?: string | null;
+  openaiApiBase?: string | null;
+}): Promise<KnowledgeResponsePayload> {
+  const body: {
+    model_id: string;
+    language?: SummaryLanguage;
+    openai_api_key?: string | null;
+    openai_api_base?: string | null;
+  } = {
+    model_id: payload.modelId,
+    language: payload.language ?? "en",
+  };
+  if (payload.openaiApiKey?.trim()) {
+    body.openai_api_key = payload.openaiApiKey.trim();
+  }
+  if (payload.openaiApiBase?.trim()) {
+    body.openai_api_base = payload.openaiApiBase.trim();
+  }
+  return apiFetch<KnowledgeResponsePayload>(
+    `/api/transcripts/${encodeURIComponent(payload.transcriptId)}/knowledge`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
