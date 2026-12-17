@@ -13,7 +13,7 @@ export interface AsrEnginePickerProps {
 
 const LABELS: Record<string, string> = {
   whisperx: "WhisperX (fallback when no captions)",
-  sensevoice: "SenseVoice / FunASR (fallback when no captions)",
+  sensevoice: "SenseVoice / FunASR (better for Cantonese / Chinese)",
 };
 
 const AsrEnginePicker: FC<AsrEnginePickerProps> = ({

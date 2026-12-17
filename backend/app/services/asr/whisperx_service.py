@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ...config import get_settings
 from .base import AsrProvider, TranscriptSegment
+from .repetition import limit_decode_repetition, suppress_repetition_loop
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,12 @@ class WhisperXAsrProvider(AsrProvider):
             time.perf_counter() - t1,
         )
 
+        limit_decode_repetition(
+            model,
+            no_repeat_ngram_size=settings.whisperx_no_repeat_ngram_size,
+            repetition_penalty=settings.whisperx_repetition_penalty,
+        )
+
         t2 = time.perf_counter()
         result = model.transcribe(
             audio,
@@ -69,11 +76,27 @@ class WhisperXAsrProvider(AsrProvider):
             chunk_size=chunk_size,
             language=language,
         )
+        raw_segments = result.get("segments") or []
+        kept_segments = []
+        for seg in raw_segments:
+            cleaned = suppress_repetition_loop(seg.get("text") or "")
+            if not cleaned:
+                logger.info(
+                    "whisperx dropped repetition loop start=%.2f end=%.2f",
+                    float(seg.get("start") or 0),
+                    float(seg.get("end") or 0),
+                )
+                continue
+            kept_segments.append({**seg, "text": cleaned})
+        result["segments"] = kept_segments
         logger.info(
-            "whisperx_transcribe done elapsed_s=%.2f raw_segments=%d",
+            "whisperx_transcribe done elapsed_s=%.2f raw_segments=%d kept_segments=%d",
             time.perf_counter() - t2,
-            len(result.get("segments") or []),
+            len(raw_segments),
+            len(kept_segments),
         )
+        if not kept_segments:
+            return []
 
         align_language = result.get("language") or language or "en"
         align_name = settings.whisperx_align_model.strip() or None
@@ -107,7 +130,7 @@ class WhisperXAsrProvider(AsrProvider):
 
         out: list[TranscriptSegment] = []
         for seg in aligned.get("segments", []):
-            text = (seg.get("text") or "").strip()
+            text = suppress_repetition_loop(seg.get("text") or "")
             if not text:
                 continue
             out.append(
@@ -134,7 +157,14 @@ def _load_whisperx_model(
     primary_vad: str,
     chunk_size: int,
 ):
+    settings = get_settings()
     vad_options = {"chunk_size": chunk_size}
+    asr_options = {
+        # WhisperX already defaults this False; keep explicit against older forks.
+        "condition_on_previous_text": False,
+        "no_repeat_ngram_size": settings.whisperx_no_repeat_ngram_size,
+        "repetition_penalty": settings.whisperx_repetition_penalty,
+    }
     methods = [primary_vad]
     if primary_vad != "silero":
         methods.append("silero")
@@ -148,6 +178,7 @@ def _load_whisperx_model(
                 compute_type=compute_type,
                 vad_method=vad_method,
                 vad_options=vad_options,
+                asr_options=asr_options,
                 language=language,
             )
         except Exception as exc:

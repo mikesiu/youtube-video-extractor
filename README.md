@@ -244,6 +244,8 @@ Place these in `backend/.env` to override defaults. Key variables:
 | `WHISPERX_MODEL_SIZE` | `small` | WhisperX model size (`tiny`, `base`, `small`, `medium`, `large-v3`) |
 | `WHISPERX_DEVICE` | `cpu` | Device for WhisperX (`cpu` or `cuda`) |
 | `WHISPERX_VAD_METHOD` | `pyannote` | VAD backend; set to `silero` to skip the HF token requirement |
+| `WHISPERX_NO_REPEAT_NGRAM_SIZE` | `4` | CTranslate2 decode limit to reduce phrase/char loops |
+| `WHISPERX_REPETITION_PENALTY` | `1.05` | Mild decode penalty against repeated tokens |
 
 **SQLite upgrades:** If you reuse an old `app.db` from before `videos.source_kind` existed, delete it and restart, or start the API once so `init_db` applies the additive migration, or run manually: `ALTER TABLE videos ADD COLUMN source_kind VARCHAR DEFAULT 'youtube';`
 

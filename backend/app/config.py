@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     whisperx_vad_method: str = "pyannote"
     whisperx_chunk_size: int = 30
     whisperx_align_model: str = ""
+    # Batched WhisperX may not forward these unless set on generate / asr_options.
+    whisperx_repetition_penalty: float = 1.05
+    whisperx_no_repeat_ngram_size: int = 4
     hip_visible_devices: str = ""
 
     sensevoice_model_id: str = "iic/SenseVoiceSmall"
